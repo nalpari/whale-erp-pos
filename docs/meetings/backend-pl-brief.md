@@ -15,6 +15,7 @@
 |---|---|
 | `docs/proposals/realtime-delivery-options.md` | 3장 비교표, 4장 서버 증설 시 동작, 7장 결정할 것 |
 | `docs/requests/backend-api-request.md` | 3.3절(조회), 3.5절 끝(취소·변경 정책 제안), 3.9절(매장이 꺼져 있을 때), 5장 질문 1·7·8 |
+| [주문 전달 방식 그림](https://claude.ai/artifact/TfuLDGYgyRaDYwGd5xsttw) (비개발자용, 2026-12-01) | 맨 위 전달 과정, 「우리 방식」 칸(파일럿은 짧은 폴링, 확장은 SSE와 이유). 비공개 링크라 보내기 전에 공유 설정을 연다 |
 
 ## 2. 처음 1분에 말할 것
 
