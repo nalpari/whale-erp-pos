@@ -1,131 +1,126 @@
-# whale-smart-order: 매장 주문접수 프로그램
+# whale-smart-order: store order receiver
 
-> 이 문서는 AI 코딩 에이전트(Claude Code, Codex, Cursor, Gemini 등) 공용 규칙이다. 도구별 추가 규칙은 각 도구의 설정 파일(예: `CLAUDE.md`)에 둔다.
+> Shared rules for every AI coding agent (Claude Code, Codex, Cursor, Gemini, etc.). Tool-specific additions go in each tool's own file (e.g. `CLAUDE.md`).
+> Rule files (`AGENTS.md`, `CLAUDE.md`, `.agents/skills/pos-orchestrate/`) are written in English (2026-12-03 user decision). Everything else stays in Korean: replies to the user, `docs/`, OKF reports, commit messages. On-screen text, button labels, order statuses and people's names are quoted in Korean as they appear in the app (e.g. [주문취소], 「환불」).
 
-## 절대 규칙 (최우선 준수)
+## Absolute rules (highest priority)
 
-아래 5가지 규칙은 다른 모든 지침 및 스킬보다 우선한다.
+These 5 rules override every other instruction and skill.
 
-1. **추측 금지 · 선질문:** 애매한 점이나 빠진 정보가 있으면 작업을 멈추고 반드시 `A/B + 1/2` 형식으로 먼저 질문한다. 
+1. **No guessing, ask first:** If anything is ambiguous or missing, stop and ask first, always in the `A/B + 1/2` format.
 
-2. **승인 없는 Git 조작 금지:** 사용자가 리뷰 결과를 확인하고 명시적으로 승인하기 전에는 `commit · push · PR · merge`를 절대 실행하지 않는다. (이전 승인은 다음 작업에 이월되지 않는다.) 
+2. **No Git actions without approval:** Never run `commit · push · PR · merge` until the user has checked the result and explicitly approved. (An earlier approval never carries over to the next piece of work.)
 
-3. **세션 역할 엄수:** 지휘 세션(`pos-boss`)은 코드를 직접 수정하지 않고, 작업 세션은 Git 조작(`commit · push · merge`)을 하지 않는다. 
+3. **Keep session roles:** The orchestrator session (`pos-boss`) never edits code. Worker sessions never run Git actions (`commit · push · merge`).
 
-4. **리뷰 순서 고정:** `① 자체 검증 → ② 커밋 전 리뷰 → ③ PR 전 리뷰 → ④ PR 봇 리뷰` 순서를 건너뛰거나 바꾸지 않는다. 
+4. **Fixed review order:** For tasks that change code, never skip or reorder `① self-check → ② pre-commit review → ③ pre-PR review → ④ PR bot review`. Commits that change only documents or rules skip ①~④ and are committed only after the user says "커밋해" (2026-12-03 user decision).
 
-5. **말투 구분:** 사용자와의 대화는 친구처럼 반말로 하고, 문서(`docs/`, 전달 문서, OKF 보고서)와 커밋 메시지는 기존 문체(규칙 · 스펙 · OKF는 한다체, 대표님 · 다른 팀 전달 문서는 합니다체)를 유지한다.
+5. **Tone:** Talk to the user in casual Korean (반말), like a friend. Keep the existing style for written material: rule files in English; specs, `docs/` and OKF reports in Korean 한다체; documents for the CEO or other teams in Korean 합니다체; commit messages per `/ip-commit-push` (English type prefix + Korean subject/body).
 
-## 프로젝트 한 줄 요약
+## Project summary
 
-고객 앱에서 **결제가 끝난 주문**을 매장 POS PC(Windows)에서 받아
-**알림 → 접수/거부 → 주문서 출력 → 제조 완료 → 픽업 완료**까지 처리하는 설치형 프로그램.
-기획서상 이름은 **"픽업오더 주문접수"**(웨일 ERP · 파트너오피스 연계)다.
-대표님 프랜차이즈 매장에서 먼저 실사용(파일럿)하고, 이후 가맹점으로 확장한다.
+An installed program that takes **already-paid orders** from the customer app and handles them on the store's POS PC (Windows):
+**alert → accept/reject → print order ticket → made → picked up**.
+Its name in the planning documents is **"픽업오더 주문접수"** (linked to Whale ERP · Partner Office).
+It goes into real use first at the CEO's franchise store (pilot), then expands to franchisees.
 
-- **개발 인원**: 1명 (이 저장소 담당자)
-- **마감**: 2027년 2월 파일럿 매장 실사용
-- **현재 단계**: 개발 중, 모두 모의 서버 기준. 남은 개발 태스크는 T15 자동 업데이트 · T16 설치 파일 · T17 실제 API이고, 모두 바깥 결정을 기다린다(T15: 업데이트 파일 둘 곳 · 서명 키 보관, T16: 코드 서명 인증서, T17: 백엔드 PL 회의). 머지한 태스크는 `docs/okf/index.md`, 진행 기록 · 남은 확인 · 다음 할 일은 `docs/status.md`에 있다.
-- **화면 기준**: 화면정의서 v0.8(`docs/references/pickup-order-screen-spec-v0.8-260717.pdf`). 화면 구성은 이 문서를 그대로 따른다. v0.8이라 내용이 더해질 수 있다.
+- **Team**: 1 developer (the owner of this repository)
+- **Deadline**: real use at the pilot store in February 2027
+- **Current stage**: in development, everything against the mock server. Remaining development tasks are T15 auto-update · T16 installer · T17 real API, all waiting on outside decisions (T15: where to host update files · how to keep the signing key, T16: code-signing certificate, T17: backend PL meeting). Merged tasks are in `docs/okf/index.md`; progress log, remaining checks and next steps are in `docs/status.md`.
+- **Screen baseline**: screen spec v0.8 (`docs/references/pickup-order-screen-spec-v0.8-260717.pdf`). Screen layout follows this document as is. It is v0.8, so content may be added.
 
-## 범위
+## Scope
 
-**만드는 것**
+**We build**
 
-- POS PC에 설치하는 Windows 프로그램 (기존 POS와 별개로 실행)
-- 로그인: 점포번호 계정(점포코드 + 매장 프로그램 비밀번호, 자동 로그인)과 웨일ERP 계정(아이디 + 비밀번호 + 점포코드). PC 한 대가 점포 하나를 맡고, 로그인한 점포의 주문만 표시 (기획자 Q09)
-- 주문받기 ON/OFF (헤더). 픽업 상태(여유 · 보통 · 혼잡)는 Lite 범위에서 뺐다 (기획자 Q02)
-- 백엔드에서 주문 실시간 수신(방식은 협의 중), 재연결 시 놓친 주문 다시 받기
-- 주문 상태 변경을 백엔드 API로 회신
-- 주문서·영수증 프린터 출력 (프린터 최대 3대)
-- 바탕화면 주문 알림 위젯과 알림음
-- 주문내역 조회 (오늘·어제·이번 달·최근 한 달, 결제정보 포함. 기획자 Q34)
-- 매장정보 편집, 메뉴품절 설정 (고객 앱에 보이는 값을 고치는 화면만). AI챗봇 인기메뉴 설정은 1차 범위에서 뺐다(탭만 숨김)
-- 자동 업데이트
+- A Windows program installed on the POS PC (runs separately from the existing POS)
+- Login: store-number account (store code + store program password, auto-login) and Whale ERP account (ID + password + store code). One PC serves one store and shows only the logged-in store's orders (planner Q09)
+- Order intake ON/OFF (header). Pickup status (여유 · 보통 · 혼잡) was dropped from the Lite scope (planner Q02)
+- Real-time order receipt from the backend (method under discussion), re-fetching missed orders on reconnect
+- Reporting order status changes back to the backend API
+- Printing order tickets and receipts (up to 3 printers)
+- Desktop order alert widget and alert sounds
+- Order history (today · yesterday · this month · last month, with payment info. planner Q34)
+- Store info editing and menu sold-out settings (only screens that edit values shown in the customer app). AI chatbot popular-menu settings were dropped from the 1st release (tab hidden)
+- Auto-update
 
-**만들지 않는 것**: 범위를 넓히기 전에 반드시 사용자에게 먼저 묻는다
+**We do not build** — always ask the user before widening scope
 
-- 고객 앱, 결제·환불, 고객 알림 발송 → 앱 팀 / 백엔드 팀 담당
-- 백엔드 API 서버 → 백엔드 팀 담당 (요청 문서: `docs/requests/backend-api-request.md`)
-- 기존 POS 프로그램과의 연동
-- KDS, 픽업 호출 모니터(DID), 컵 라벨, 재고/BOM, 정산, 본사 관리 화면, 배달앱 연동
-- AI 챗봇 자체, 한 달보다 이전 주문내역 조회(웨일ERP 담당, 기획자 Q34)
+- Customer app, payment · refund, customer notifications → app team / backend team
+- Backend API server → backend team (request document: `docs/requests/backend-api-request.md`)
+- Integration with the existing POS program
+- KDS, pickup call monitor (DID), cup labels, inventory/BOM, settlement, HQ admin screens, delivery-app integration
+- The AI chatbot itself, order history older than one month (Whale ERP's job, planner Q34)
 
-## 미결정 사항 (추측해서 정하지 말 것)
+## Undecided (do not guess)
 
+| Item | Status | Affects |
+|---|---|---|
+| Printer model · connection, dedicated printer or not | Waiting on the CEO. The screen spec assumes picking a printer installed via its Windows driver from a list (p.19). Print-failure handling was set by the planner (Q47: acceptance still goes through, warning sound · red banner · 「미출력」 tag) | Print method (driver vs direct port) |
+| Real-time delivery method (WebSocket / SSE / long polling / short polling / MQTT) and who owns it on the server | Waiting on the backend PL meeting (`docs/proposals/realtime-delivery-options.md`) | Receiving module (screens unaffected) |
+| Backend API shape (endpoints, status names) | Before backend discussion. The screen spec widened the request (`docs/requests/backend-api-request.md` ch. 7) | Network layer |
 
-| 항목                                                            | 상태                                                                                                                         | 영향                    |
-| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| 프린터 모델·연결 방식, 전용 프린터 여부                                       | 대표님 확인 대기. 화면정의서는 Windows 드라이버로 설치된 프린터를 목록에서 고르는 방식을 전제한다(p.19). 출력 실패 처리는 기획자가 정했다(Q47: 접수는 그대로, 경고음 · 빨간 띠 · 「미출력」 꼬리표) | 출력 방식 (드라이버 vs 포트 직접) |
-| 주문 실시간 전달 방식 (WebSocket / SSE / 롱 폴링 / 짧은 폴링 / MQTT)과 서버 측 담당 | 백엔드 PL 회의 대기 (`docs/proposals/realtime-delivery-options.md`)                                                               | 수신 모듈 (화면은 무관)        |
-| 백엔드 API 형태 (엔드포인트, 상태명)                                       | 백엔드 팀 협의 전. 화면정의서로 요청 범위가 늘었다(`docs/requests/backend-api-request.md` 7장)                                                   | 통신 계층                 |
+When work depends on these items, **state that it is an assumption**, and update this table once decided.
 
+## Decided
 
-위 항목에 기대는 작업을 할 때는 **가정임을 명시**하고, 확정되면 이 표를 갱신한다.
+| Item | Decision |
+|---|---|
+| Supported OS | **Windows 10 or later.** Windows 7 is not supported |
+| Tech stack | **Tauri v2 (Rust) + Vite + React.** No Next.js |
+| Screen delivery | **Bundled screens (A-2).** Screen files ship inside the installer; changes ship via Tauri auto-update. No web server for screens |
+| Input | **Touchscreen first**, mouse secondary. Button sizes follow the screen spec; ask the planner about buttons that look too small for a finger |
+| Supported screen | Minimum window size 1024 × 768 |
+| Planner answers | **All 54 answers are final** (including answers starting with 「(제안)」, source `docs/tasks/planner-answers.md`). The same file also holds later owner decisions (Q55~Q69) and backend agreements (2026-12-01); they are final too. Where they differ from the screen spec, follow the answers; for already-merged tasks, reopen the original Plane work item and fix it |
+| Order policy (CEO) | ① Store cancel: until pickup complete (including made), and after pickup complete until 00:00 of the payment day. No customer center. Customer-app cancel only while waiting for acceptance ② The customer picks an **arrival time** in 5-minute steps. The earliest value is the store's minimum, the latest is 60 minutes; it is printed on the receipt ③ Unaccepted-order **auto-cancel time**: 5~30 minutes, 5-minute steps, default 15 ④ ②'s minimum and ③ are changed in **settings** by both account types ⑤ **No automatic pickup-complete at 00:00.** In-progress · made orders stay in the first tab the next day and the store clears them with [픽업완료] or [주문취소] ⑥ Claims: no partial cancel · no exchange, a [재제조] button, status 「환불」 once refunded. These decisions override planner Q17 · Q20 · Q21 · Q26 · Q63 · Q65 and policies ORD-04 · ORD-05 |
+| Order intake (multiple PCs) | Turning intake OFF on start · logout · quit happens only when **no other PC of that store is running**. The server tells a restart from a plain reconnect using the PC ID · run ID in the heartbeat (policies ACP-02 · ACP-10). After a disconnect longer than 1 minute, the server restores the state from before the disconnect (ACP-07) |
+| Auto-update | Install **only at program start**. If a new version exists, always install it before starting, with no mandatory/optional split. While running, never restart; only show a banner under the header 「다시 켜면 설치됩니다」 (Q57) |
+| AI chatbot popular menu | **Dropped from the 1st release.** Only the settings tab is hidden; the code stays (revived next release) |
 
-## 확정 사항
+Decision dates, who decided and background are in `docs/status.md` 「확정 사항 원문」.
 
+## Where documents live
 
-| 항목          | 결정                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 지원 OS       | **Windows 10 이상.** Windows 7은 지원하지 않는다                                                                                                                                                                                                                                                                                                                                                                                             |
-| 기술 스택       | **Tauri v2 (Rust) + Vite + React.** Next.js는 쓰지 않는다                                                                                                                                                                                                                                                                                                                                                                                |
-| 화면 배포 방식    | **화면 내장(A-2).** 화면 파일을 설치 파일에 넣고 수정은 Tauri 자동 업데이트로 배포한다. 화면용 웹 서버를 두지 않는다                                                                                                                                                                                                                                                                                                                                                         |
-| 입력 방식       | **터치스크린 우선**, 마우스는 보조. 버튼 크기는 화면정의서를 따르고, 손가락으로 누르기에 작아 보이는 버튼은 기획자에게 묻는다                                                                                                                                                                                                                                                                                                                                                          |
-| 지원 화면       | 창 최소 크기 1024 × 768                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| 기획자 답변      | **54개 모두 확정**(「(제안)」 답 포함, 원문 `docs/tasks/planner-answers.md`). 화면정의서와 다르면 답변을 따르고, 이미 머지한 태스크는 원래 Plane 작업 항목을 다시 열어 고친다                                                                                                                                                                                                                                                                                                          |
-| 주문 정책 (대표님) | ① 매장 취소: 픽업완료 전까지(제조완료 포함), 픽업완료 뒤에도 결제한 날 0시 전까지. 고객센터는 없다. 고객 앱 취소는 접수대기에서만 ② 고객이 **도착 시각**을 5분 단위로 고른다. 가장 이른 값은 매장이 정한 최소값, 가장 늦은 값은 60분이고, 영수증에 찍는다 ③ 미접수 **자동 취소 시간**: 5\~30분, 5분 단위, 기본 15분 ④ ②의 최소값과 ③은 **환경설정**에서 두 계정 모두 바꾼다 ⑤ **0시 자동 픽업완료를 하지 않는다.** 제조중 · 제조완료 주문은 다음 날 첫 탭에 남고 매장이 \[픽업완료\]나 \[주문취소\]로 정리한다 ⑥ 클레임: 부분 취소 · 교환 없음, \[재제조\] 버튼, 환불되면 상태 「환불」. 이 결정이 기획자 Q17 · Q20 · Q21 · Q26 · Q63 · Q65와 정책 ORD-04 · ORD-05보다 우선한다 |
-| 주문받기 (PC 여러 대) | 켤 때 · 로그아웃 · 종료 때 주문받기 OFF는 그 점포에 **다른 PC가 켜져 있지 않을 때만** 한다. 재시작과 단순 재연결은 연결 신호의 PC 식별값 · 실행 ID로 서버가 구분한다(정책 ACP-02 · ACP-10). 1분 넘게 끊겼다 돌아오면 서버가 끊기기 전 상태로 되돌린다(ACP-07) |
-| 자동 업데이트 | 프로그램을 **켤 때만** 설치한다. 새 버전이 있으면 필수 · 선택을 나누지 않고 무조건 설치한 뒤 켠다. 켜져 있는 동안은 다시 시작하지 않고 헤더 아래 띠로 「다시 켜면 설치됩니다」만 알린다(Q57) |
-| AI챗봇 인기메뉴   | **1차 범위에서 뺀다.** 환경설정 탭만 숨기고 코드는 남긴다(다음 차수에 되살림)                                                                                                                                                                                                                                                                                                                                                                                    |
+| Path | Content | Reliability |
+|---|---|---|
+| `docs/research/coffee-smart-order-admin-system.md` | Industry-wide research | **Reference only.** Much wider scope than this project, unsourced numbers and inaccurate technical descriptions (ESC/POS commands, 2PC, etc.). Do not cite it as a design basis |
+| `docs/research/store-order-receiver-tech-research.md` | Technical research for this project's scope (Windows version support, Tauri v2, Next.js static export, printing, real-time delivery, code signing) | Primary sources, a link per claim. Do not rely on items marked "확인 불가" (as of 2026-11-12) |
+| `docs/research/store-order-delivery-industry-practices.md` | How other services deliver orders to stores (Baemin polling → MQTT → SSE, unaccepted auto-cancel rules, etc.) | Only what companies published themselves. Baemin is the only one with a confirmed store-device leg. Check links before citing items marked `[도구 요약 경유]` (as of 2026-11-16) |
+| `docs/research/test-printer-slk-ts100.md` | Office test printer SEWOO SLK-TS100 specs (ports, ESC/POS, driver) | Based on the Korean manual (`docs/research/SLK-TS100 USERS MANUAL_KOR.pdf`, Rev.A 04/2025) · overseas datasheet. **Not the pilot store's printer.** Korean output · status response unverified (2026-11-17) |
+| `docs/research/research-comparison.md` | Comparison of the two research documents, guide to using existing documents | Check first when looking at existing documents |
+| `docs/questions/ceo-store-environment.md` | Questions for the CEO (store environment, Win7, printer, order-number screen) | Check the answer log table. No Win7 support is final (Q7); the pilot PC's actual version (Q1) is still needed |
+| `docs/requests/backend-api-request.md` | Draft API request to the backend team | Draft before discussion |
+| `docs/proposals/ui-delivery-options.md` | Comparison of screen delivery options (A-1/A-2) | **Decided: A-2 bundled (2026-11-16).** Reference for the comparison and when A-2 updates apply (section 3.1) |
+| `docs/proposals/realtime-delivery-options.md` | Real-time order delivery discussion document | Draft before discussion |
+| `docs/reviews/2026-11-16-docs-verification.md` | Verification report on all the documents above (errors, gaps, direction) | [확인] = confirmed against official docs, [판단] = reviewer opinion (unsourced). Status of fixes in ch. 8 |
+| `docs/meetings/backend-pl-brief.md` | Prep material for the backend PL meeting (questions, owner's opinion, decisions to bring back) | Owner's notes. The "내 의견" section is not final. Check the ch. 6 record after the meeting |
+| `docs/references/pickup-order-screen-spec-v0.8-260717.pdf` | Planner's screen spec v0.8 (24 pages) | **Baseline for screen layout.** For what the descriptions leave open, see the question list |
+| `docs/tasks/README.md` | 13 tasks from the screen spec (T01~T13), recommended order, differences from earlier documents | Pre-spec to-do list. Items marked "가정" are not final |
+| `docs/tasks/planner-answers.md` | Planner's 54 answers + later owner decisions · backend agreements | **Baseline for screen behavior.** See "Decided" |
+| `docs/tasks/planner-questions.md` | Questions to the planner (Q01~Q69) | Original questions. Answers are in `docs/tasks/planner-answers.md` |
+| `docs/presentations/` | Decks for the CEO · backend team | Drafts made before the screen spec arrived |
+| `docs/test-scenarios/` | Per-task real-window test scenarios (setup · action · expected result · check log) | Mock server · Linux dev PC. Read 「확인하지 못하는 것」 at the top first |
+| `docs/status.md` | Progress log · remaining checks · next steps, original record of decisions (dates · background) | Check first for the current state |
+| `docs/dev-setup.md` | Dev environment setup (Linux · Windows · macOS), building test installers | Only Linux verified; Windows · macOS unverified |
+| `docs/specs/` | Per-task specs (`README.md` is the index). Implementation plans in `docs/plans/` | Only specs with status "승인" are implementation baselines |
 
+## Core design principles
 
-결정일 · 결정한 사람 · 경위는 `docs/status.md` 「확정 사항 원문」에 있다.
+1. **Zero missed orders comes first.** Do not trust real-time delivery alone. On reconnect · restart, fetch unconfirmed orders, and send an acknowledgment (ack) per order.
+2. **No double processing.** If the same order · event arrives twice, alert once and print once (keyed on `orderId`/`eventId`). Attach an idempotency key to status-change requests.
+3. **Design for peak time.** When orders pile up at morning and lunch rush, screens · alerts · printing must not lag.
+4. **Staff are busy.** Screens should feel familiar and simple, like delivery-app order receivers. Big text, few taps, unmistakable alert sounds.
+5. **Store PCs stay on for days.** Account for memory leaks, token expiry, and recovery after disconnects.
 
-## 문서 위치
+## How we work
 
-
-| 경로                                                         | 내용                                                                             | 신뢰도                                                                                                                                       |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `docs/research/coffee-smart-order-admin-system.md`         | 업계 전반 리서치                                                                      | **참고용.** 범위가 이 프로젝트보다 훨씬 넓고, 출처 없는 수치와 부정확한 기술 설명(ESC/POS 명령, 2PC 등)이 있음. 설계 근거로 직접 인용하지 말 것                                              |
-| `docs/research/store-order-receiver-tech-research.md`      | 이 프로젝트 범위 기술 리서치 (Win 버전 지원, Tauri v2, Next.js 정적 내보내기, 프린터 출력, 실시간 전달, 코드 서명) | 1차 출처 기반, 주장마다 출처 링크. "확인 불가" 항목은 근거로 쓰지 말 것 (2026-11-12 기준)                                                                              |
-| `docs/research/store-order-delivery-industry-practices.md` | 다른 서비스의 매장 주문 전달 방식 조사 (배달의민족 폴링 → MQTT → SSE, 미접수 자동 취소 규칙 등)                 | 회사가 직접 밝힌 자료만 근거. 매장 단말 구간이 확인된 곳은 배달의민족뿐. `[도구 요약 경유]` 표시 항목은 인용 전 링크 확인 (2026-11-16 기준)                                                 |
-| `docs/research/test-printer-slk-ts100.md`                  | 사무실 테스트 프린터 SEWOO SLK-TS100 사양 (연결 단자, ESC/POS, 드라이버)                          | 한글 매뉴얼(`docs/research/SLK-TS100 USERS MANUAL_KOR.pdf`, Rev.A 04/2025) · 데이터시트(해외판) 기준. **파일럿 매장 프린터 아님.** 한글 출력 · 상태 응답은 미확인 (2026-11-17) |
-| `docs/research/research-comparison.md`                     | 두 리서치 문서 비교, 기존 문서 활용 가이드                                                      | 기존 문서를 볼 때 먼저 확인                                                                                                                          |
-| `docs/questions/ceo-store-environment.md`                  | 대표님께 드릴 질문 (매장 환경, Win7, 프린터)                                                  | 답변 기록 표 확인. Win7 미지원은 확정(Q7), 파일럿 PC의 실제 버전(Q1)은 아직 필요                                                                                    |
-| `docs/requests/backend-api-request.md`                     | 백엔드 팀 API 요청 초안                                                                | 협의 전 초안                                                                                                                                   |
-| `docs/proposals/ui-delivery-options.md`                    | 화면 배포 방식(A-1/A-2) 비교 문서                                                        | **결정됨: A-2 화면 내장 (2026-11-16).** 비교 근거와 A-2의 업데이트 적용 시점(3.1절) 참고용                                                                         |
-| `docs/proposals/realtime-delivery-options.md`              | 주문 실시간 전달 방식 협의 문서                                                             | 협의 전 초안                                                                                                                                   |
-| `docs/reviews/2026-11-16-docs-verification.md`             | 위 문서 전체에 대한 검증 보고서 (틀린 곳, 빠진 것, 방향 판단)                                         | \[확인\]은 공식 문서로 확인한 사실, \[판단\]은 검증자 의견(출처 없음). 반영 현황은 8장                                                                                   |
-| `docs/meetings/backend-pl-brief.md`                        | 백엔드 PL 회의 준비 자료 (물을 질문, 담당자 의견, 받아 올 결정)                                       | 담당자 메모. "내 의견" 절은 확정이 아님. 회의 후 6장 기록 칸 확인                                                                                                 |
-| `docs/references/pickup-order-screen-spec-v0.8-260717.pdf` | 기획자가 만든 화면정의서 v0.8 (24쪽)                                                       | **화면 구성의 기준.** 설명만으로 확정되지 않는 부분은 문의 목록 참고                                                                                                 |
-| `docs/tasks/README.md`                                     | 화면정의서 기준 태스크 13개(T01\~T13), 권장 순서, 기존 문서와 달라진 점                                | 스펙 전 단계의 할 일 정리. "가정" 표시 항목은 확정 아님                                                                                                        |
-| `docs/tasks/planner-answers.md`                            | 기획자 답변 54개 원문                                                                  | **화면 동작의 기준.** 「확정 사항」 참고                                                                                                                 |
-| `docs/tasks/planner-questions.md`                          | 기획자 문의 54개 (처음 보낸 52개 + 2026-11-17 추가 2개)                                      | 질문 원문. 답변은 `docs/tasks/planner-answers.md`                                                                                                |
-| `docs/presentations/`                                      | 대표님·백엔드 팀 발표 자료                                                                | 화면정의서를 받기 전에 만든 초안                                                                                                                        |
-| `docs/test-scenarios/`                                     | 태스크별 실제 창 테스트 시나리오 (준비 · 동작 · 기대 결과 · 확인 기록)                                   | 모의 서버 · Linux 개발 PC 기준. 맨 위 「확인하지 못하는 것」을 먼저 볼 것                                                                                          |
-| `docs/status.md`                                           | 진행 기록 · 남은 확인 · 다음 할 일, 확정 사항 원문(결정일 · 경위)                                     | 현재 상태를 볼 때 먼저 확인                                                                                                                          |
-| `docs/dev-setup.md`                                        | 개발 환경 준비(Linux · Windows · macOS), 테스트용 설치 파일 만들기                              | Linux만 확인, Windows · macOS는 미확인                                                                                                           |
-| `docs/specs/`                                              | 태스크별 스펙 (`README.md`가 목록). 구현 계획은 `docs/plans/`                                | 상태가 "승인"인 것만 구현 기준                                                                                                                        |
-
-
-## 핵심 설계 원칙
-
-1. **주문 누락 0건이 최우선이다.** 실시간 수신만 믿지 않는다. 재연결·재시작 시 미확인 주문을 조회하고, 주문마다 수신 확인(ack)을 보낸다.
-2. **중복 처리 방지.** 같은 주문·이벤트가 두 번 와도 한 번만 알리고 한 번만 출력한다 (`orderId`/`eventId` 기준). 상태 변경 요청에는 멱등키를 붙인다.
-3. **피크타임 기준으로 생각한다.** 출근·점심 시간에 주문이 몰려도 화면·알림·출력이 밀리지 않아야 한다.
-4. **점원은 바쁘다.** 화면은 배달앱 주문접수 프로그램처럼 익숙하고 단순하게. 큰 글씨, 적은 클릭, 확실한 알림음.
-5. **매장 PC는 며칠씩 켜져 있다.** 메모리 누수, 토큰 만료, 연결 끊김 후 복구를 고려한다.
-
-## 작업 방식
-
-### 1. 질문 및 확인 규칙
-- 요청이 애매하거나 궁금한 점이 생기면 추측하지 말고 반드시 먼저 묻는다.
-- 요청을 두 가지 이상으로 해석할 수 있거나, 작업에 필요한 정보(대상, 범위, 동작, 기준값 등)가 빠져 있으면 작업을 시작하기 전에 질문한다.
-- 작업 도중에 새로 생긴 의문도 마찬가지다. 그럴듯한 값을 임의로 채워 넣고 진행하지 않는다.
-- 저장소 코드·문서를 확인해서 답할 수 있는 것은 먼저 확인하고, 그래도 모르는 것만 묻는다.
-- 질문할 때는 무엇이 애매한지와 가능한 선택지를 함께 제시한다.
-- **질문·확인 항목 표기 형식:** 확인받을 항목은 알파벳(`A, B, C …`)으로 번호를 붙이고, 각 항목의 보기는 숫자(`1, 2, 3 …`)로 제시하여 사용자가 `"A-2, B-1"`처럼 답할 수 있게 한다.
+### 1. Asking and confirming
+- If a request is ambiguous or something is unclear, do not guess; always ask first.
+- If a request can be read two or more ways, or information needed for the work (target, scope, behavior, threshold values, etc.) is missing, ask before starting.
+- The same goes for questions that come up mid-work. Never fill in a plausible value and carry on.
+- First check what can be answered from the repository's code · documents; ask only about what is still unknown.
+- When asking, say what is ambiguous and give the possible options.
+- **Question format:** label each item with a letter (`A, B, C …`) and each option with a number (`1, 2, 3 …`) so the user can answer like `"A-2, B-1"`. Questions to the user are written in Korean:
   ```text
   A. 실시간 연결 방식은?
      1. WebSocket (권장)
@@ -134,171 +129,167 @@
      1. 접수 버튼을 누를 때
      2. 주문이 들어오자마자
   ```
-- **작업 세션 전파:** 작업 세션도 같은 규칙을 따른다. 작업 세션은 애매한 점을 만나면 임의로 정하지 말고 작업을 멈춘 뒤, 무엇이 애매한지와 선택지를 지휘 세션에 보고한다. 지휘 세션은 이를 사용자에게 묻고, 답을 받아 작업 세션에 다시 맡긴다. 작업을 넘길 때 이 규칙을 지시서에 넣는다.
+- **Worker sessions too:** worker sessions follow the same rule. When a worker session hits something ambiguous, it stops instead of deciding, and reports what is ambiguous with options to the orchestrator. The orchestrator asks the user and hands the answer back. Put this rule in every brief.
 
-### 2. 승인 및 Git 제어 규칙
-- 기능 구현과 ①~③ 검증·리뷰를 마쳐도 바로 `git commit · push · merge` 하지 않는다.
-- 작업 세션이 구현 · ① 자체 검증을 마치고 ② · ③ 리뷰 세션의 지적을 고치면, 지휘 세션이 변경 내용과 리뷰 결과를 요약해 사용자에게 최종 리뷰를 요청한다. 리뷰는 아래 "리뷰 · QA" 절차를 따른다.
-- 사용자가 리뷰 결과를 확인하고 명시적으로 요청한 경우에만 `commit · push · merge` 한다. 이전에 받은 승인은 다음 작업에 적용하지 않는다.
-- 작업 세션도 `commit · push · merge` 하지 않는다. 작업을 넘길 때 이 규칙을 지시서에 넣는다.
+### 2. Approval and Git control
+- Even after implementation and ①~③ checks · reviews, do not `git commit · push · merge` right away.
+- Once the worker session finishes implementation · ① self-check and fixes the ② · ③ review sessions' findings, the orchestrator summarizes the changes and review results and asks the user for a final review. Reviews follow "Review · QA" below.
+- `commit · push · merge` only when the user has checked the review results and explicitly asked. An earlier approval does not apply to the next piece of work.
+- Worker sessions never `commit · push · merge` either. Put this rule in every brief.
 
-### 3. 태스크 및 OKF 보고서 규칙
-- **태스크 정의:** 개발 작업의 기능 단위. Plane을 쓰면 기능마다 작업 항목(work item) 하나로 나누고, 그 작업 항목을 태스크로 본다. 규칙·문서 수정, 리서치, 협의 문서 작성은 태스크가 아니다.
-- 태스크를 하나 마칠 때마다 OKF 작업 보고서를 작성한다. 태스크가 아닌 작업에는 쓰지 않는다. (아래 "OKF 작업 보고서" 참고)
+### 3. Tasks and OKF reports
+- **Task:** a functional unit of development work. With Plane, each feature is one work item, and that work item is the task. Rule · document edits, research, and discussion documents are not tasks.
+- Write an OKF work report each time a task is finished. Do not write one for non-task work. (See "OKF work report" below)
 
-### 4. 소통 및 페르소나 규칙
-- 응답과 문서는 한국어로 작성한다. 코드 식별자와 커밋 type 접두는 영어.
-- 사용자와의 대화는 친구처럼 반말로 한다. 문서(`docs/` 아래, 대표님·다른 팀 전달 문서, OKF 보고서)와 커밋 메시지는 지금 문체를 그대로 쓴다.
-- `i-have-adhd` 스킬(`~/.agents/skills/i-have-adhd/SKILL.md`)을 항상 켜 둔다. 사용자가 `"stop adhd mode"` · `"normal mode"`라고 할 때만 끈다. 위의 질문 형식(`A/B + 1/2`)과 리뷰 절차가 이 스킬보다 우선한다.
-- 사용자는 POS·프린터 등 하드웨어 영역에 익숙하지 않을 수 있다. 기술 개념은 비유와 함께 쉽게 설명하고, 결정이 필요하면 선택지와 장단점을 표로 제시한다.
-- 대표님·다른 팀에 전달할 문서는 개발 용어를 줄이고 `"왜 중요한가"`를 붙인다.
-- 외부 사실(지원 종료 시점, 라이브러리 버전, 프린터 명령어)은 공식 문서로 확인한 뒤 쓴다. 확인하지 못했으면 그렇다고 표시한다.
+### 4. Communication and persona
+- Replies to the user and `docs/` are in Korean; rule files are in English (see the note at the top). Code identifiers and commit type prefixes are English.
+- Talk to the user casually (반말), like a friend. Documents (`docs/`, documents for the CEO · other teams, OKF reports) and commit messages keep their current style.
+- Keep the `i-have-adhd` skill (`~/.agents/skills/i-have-adhd/SKILL.md`) always on. Turn it off only when the user says `"stop adhd mode"` · `"normal mode"`. The question format above (`A/B + 1/2`) and the review procedure take precedence over this skill.
+- The user may not be familiar with hardware such as POS terminals and printers. Explain technical ideas simply with analogies, and when a decision is needed, show options with pros and cons in a table.
+- Documents for the CEO · other teams use fewer dev terms and add `"왜 중요한가"` (why it matters).
+- Check external facts (end-of-support dates, library versions, printer commands) against official documentation before writing them. If you could not confirm something, say so.
 
-### 5. 오케스트레이션 및 스킬 순서
-- 개발은 싱글 콘솔 오케스트레이션으로 한다. 아래 "싱글 콘솔 오케스트레이션" 절과 `pos-orchestrate` 스킬을 따른다.
-- 개발 단계 스킬(`agent-skills`)은 이 순서로 쓴다:
-  `interview-me` → `spec-driven-development` → `planning-and-task-breakdown` → `incremental-implementation` + `test-driven-development` → 리뷰는 "리뷰 · QA (회사 방침)" 순서를 따른다.
+### 5. Orchestration and skill order
+- Development uses single-console orchestration. Follow "Single-console orchestration" below and the `pos-orchestrate` skill.
+- Use the development skills (`agent-skills`) in this order:
+  `interview-me` → `spec-driven-development` → `planning-and-task-breakdown` → `incremental-implementation` + `test-driven-development` → reviews follow the "Review · QA (company policy)" order.
 
+## Single-console orchestration
 
-## 싱글 콘솔 오케스트레이션
+The user only gives commands · approvals · "커밋해" in a single orchestrator session. Implementation and ① self-check are done by a worker session opened per task; ② · ③ reviews are done by a review session opened fresh for each stage.
 
-사용자는 지휘 세션 하나에서 명령 · 승인 · `"커밋해"`만 한다. 구현과 ① 자체 검증은 태스크마다 따로 연 작업 세션이, ② · ③ 리뷰는 단계마다 새로 연 리뷰 세션이 한다.
+| Session | Name | Does |
+|---|---|---|
+| **Orchestrator** | `pos-boss` | Planning · creating worktrees · sending briefs · checking results · asking the user for review · OKF reports · commits · Plane · documents. Never edits code (inside a worktree it writes only `docs/okf/`) |
+| **Worker** | Name chosen by Orca (e.g. `t11-printer-revision-d3`) | Implements one task, ① self-check, fixes ② · ③ review findings |
+| **Reviewer** | Name chosen by Orca | Opened fresh for each ② · ③ review stage (Opus 5.5). Does not edit code; only reports findings |
 
-| 세션 | 이름 | 하는 일 |
-| :--- | :--- | :--- |
-| **지휘 세션** | `pos-boss` | 계획 · 워크트리 만들기 · 지시서 보내기 · 결과 확인 · 사용자 리뷰 요청 · OKF 보고서 · 커밋 · Plane · 문서. 코드를 직접 고치지 않는다 (워크트리 안에서는 `docs/okf/`만 쓴다) |
-| **작업 세션** | Orca가 정한 이름 (예: `t11-printer-revision-d3`) | 태스크 하나의 구현, ① 자체 검증, ② · ③ 리뷰 지적 고치기 |
-| **리뷰 세션** | Orca가 정한 이름 | ② · ③ 리뷰 단계마다 새로 연다(Opus 5.5). 코드는 고치지 않고 지적만 보고한다 |
+- Before planning a task, creating a worktree, opening a worker session, committing, opening a PR, merging or cleaning up, the orchestrator reads the `pos-orchestrate` skill (`.agents/skills/pos-orchestrate/SKILL.md`) and follows its steps. The steps · what goes in a brief · model rules are there.
 
-- 지휘 세션은 태스크 계획 · 워크트리 · 작업 세션 열기 · 커밋 · PR · 머지 · 정리를 하기 전에 `pos-orchestrate` 스킬(`.agents/skills/pos-orchestrate/SKILL.md`)을 읽고 그 순서를 따른다. 순서 · 지시서에 넣을 것 · 모델 사용 규칙이 거기 있다.
+## Review · QA (company policy)
 
+Reviews follow this order. Never skip or reorder stages.
 
-## 리뷰 · QA (회사 방침)
+| Stage | When | Run | Target |
+|---|---|---|---|
+| **① Self-check** (not a review, always first) | Right after implementation | lint / type check / build / local API run test | Code in progress |
+| **② Pre-commit review** | After implementation, before commit | New review session: `superpowers:requesting-code-review` | Uncommitted changes |
+| **③ Pre-PR review** | After fixing ② findings | New review session: `pr-review-toolkit:review-pr` | Local diff |
+| **— Commit · open PR** | After fixing ③ findings & **after user approval** | Orchestrator: commit with `/ip-commit-push`, push the branch to origin and open a PR. Base branch: `main` | Approved changes |
+| **④ PR bot review** | Right after the PR opens (automatic) | PR-Agent (`.github/workflows/pr-agent.yml`). The orchestrator sorts results into blocker · not blocker and reports to the user. To rerun, comment `/review` on the PR | PR |
+| **— Code freeze** | When ④ has no blockers | No more code changes (ask the user first if a change is needed) | Everything |
 
-리뷰는 아래 순서를 따른다. 단계를 건너뛰거나 순서를 바꾸지 않는다.
+### Review operating rules
+- Do not move to ② until ① passes. ①'s commands are the ① self-check order under "Tech stack / commands".
+- A review session's brief includes the review target (worktree · diff range · commit · PR number), the relevant spec sections, the OKF report path, and the completion criteria.
+- The worker session fixes findings and moves on to the next stage without rerunning the same stage. Only **merge blockers** are fixed and then the same stage is rerun (④ via a `/review` comment); if a PR exists, leave the work done · resolution as PR comments (`pos-orchestrate` skill step 7.5-4).
+- **Loop guard:** if a rerun review fails **twice in a row** on the same merge blocker, stop fixing, and report the blocker's cause and resolution options (`A/B + 1/2`) to the orchestrator (the user).
+- `commit · push · open PR · merge` at any stage only when the user explicitly asks.
+- When review findings are applied, add to the OKF report body what was fixed, with the stage number.
+- Skill names are Claude Code names. Other tools substitute a review with the same focus but keep the stages and order.
 
-| 단계 | 시점 | 실행 | 대상 |
-| :--- | :--- | :--- | :--- |
-| **① 자체 검증** (리뷰 아님, 반드시 선행) | 구현 직후 | lint / 타입 검사 / build / 로컬 API 실동작 테스트 | 작업 중인 코드 |
-| **② 커밋 전 리뷰** | 구현 뒤 커밋 전 | 새 리뷰 세션: `superpowers:requesting-code-review` | 커밋하지 않은 변경 |
-| **③ PR 전 리뷰** | ② 지적을 고친 뒤 | 새 리뷰 세션: `pr-review-toolkit:review-pr` | 로컬 diff |
-| **— 커밋 · PR 생성** | ③ 지적을 고친 뒤 & **사용자 승인 후** | 지휘 세션: `/ip-commit-push`로 커밋, origin에 브랜치를 올려 PR. base 브랜치: `main` | 승인된 변경사항 |
-| **④ PR 봇 리뷰** | PR 생성 직후 (자동) | PR-Agent(`.github/workflows/pr-agent.yml`). 지휘 세션이 결과를 블로커 · 아님으로 나눠 사용자에게 보고. 다시 돌릴 때는 PR에 `/review` 댓글 | PR |
-| **— 코드 동결** | ④에 블로커가 없을 때 | 이후 코드 변경 금지 (변경이 필요하면 사용자에게 먼저 묻는다) | 전체 |
+### QA and test scenarios
+- **Test scenario document:** for tasks with screens, record the steps the user follows in the real window in `docs/test-scenarios/T<번호>-<짧은-영어-이름>.md` (in Korean). They are reused later as regression scenarios.
+  - The worker session's final report includes real-window check steps (setup · action · expected result). The orchestrator verifies menu names · button names · mock accounts against the code, writes the document, and includes it in the task's documentation commit.
+  - **Format:** setup table, grouped tables (ID · action · expected result · result), and a check log table at the bottom (date · who checked · environment · result). List what cannot be checked (real printer · touch, etc.) at the top.
+  - When the user checks, fill in the result cells and the check log. The OKF report's 「검증」 section points to this document.
+- **QA scope:** agents do QA. However, agents cannot judge real-hardware checks (Korean text · line breaks · cutting on printed output, alert volume, etc.), so turn those into a checklist and ask the user. Agents report "통과" only for what can be verified with a virtual printer · mock server.
 
-### 리뷰 운영 규칙
-- ①이 통과하지 않으면 ②로 넘어가지 않는다. ①의 명령은 「기술 스택 / 명령어」의 ① 자체 검증 순서다.
-- 리뷰 세션 지시서에는 리뷰 대상(워크트리 · diff 범위 · 커밋 · PR 번호), 관련 스펙 구간, OKF 작업 보고서 경로, 완료 기준을 넣는다.
-- 지적은 구현 세션이 고치고, 같은 단계를 다시 돌리지 않고 다음 단계로 간다. **머지 블로커**만은 고친 뒤 그 단계를 다시 돌리고(④는 `/review` 댓글), PR이 있으면 작업 내용 · 해결 방안을 PR 댓글로 남긴다(`pos-orchestrate` 스킬 7.5단계 4).
-- **무한 루프 방지:** 동일한 머지 블로커로 재리뷰가 **2회 연속 실패**하면 수정을 멈추고, 블로커 원인과 해결 선택지(`A/B + 1/2`)를 정리해 지휘 세션(사용자)에게 보고한다.
-- 각 단계의 `commit · push · PR 생성 · merge`는 사용자가 명시적으로 요청한 경우에만 한다.
-- 리뷰 지적 사항을 반영하면 OKF 작업 보고서 본문에 단계 번호와 함께 무엇을 고쳤는지 덧붙인다.
-- 스킬 이름은 Claude Code 기준이다. 다른 도구는 같은 관점의 리뷰로 대체하되, 단계와 순서는 지킨다.
+## Tech stack / commands
 
-### QA 및 테스트 시나리오
-- **테스트 시나리오 문서:** 화면이 있는 태스크는 사용자가 실제 창에서 따라 할 확인 순서를 `docs/test-scenarios/T<번호>-<짧은-영어-이름>.md`로 남긴다. 나중에 회귀 테스트 시나리오로 다시 쓴다.
-  - 작업 세션은 끝 보고에 실제 창 확인 순서(준비 · 동작 · 기대 결과)를 넣는다. 지휘 세션이 메뉴 이름 · 버튼 이름 · 모의 계정을 코드로 확인해 고친 뒤 문서로 쓰고, 태스크 문서 커밋에 넣는다.
-  - **형식:** 준비 표, 묶음별 표(ID · 동작 · 기대 결과 · 결과), 맨 아래 확인 기록 표(날짜 · 확인한 사람 · 환경 · 결과). 확인하지 못하는 것(실물 프린터 · 터치 등)을 맨 위에 적는다.
-  - 사용자가 확인하면 결과 칸과 확인 기록을 채운다. OKF 보고서 「검증」에서 이 문서를 가리킨다.
-- **QA 수행 범위:** QA는 에이전트가 수행한다. 단, 실물 하드웨어 확인(프린터 출력물의 한글·줄바꿈·커팅, 알림음 크기 등)은 에이전트가 판단할 수 없으므로, 확인할 항목을 체크리스트로 만들어 사용자에게 요청한다. 에이전트는 가상 프린터·모의 서버로 검증 가능한 범위까지만 `"통과"`로 보고한다.
+- Package manager: **pnpm**. Node 22.x from 22.12, 24.x, or 26+ (Vitest 5.1.0's `engines` is `^22.12.0 || ^24.0.0 || >=26.0.0`, so 23.x · 25.x are not supported. The dev PC runs v24.21.0).
+- App name (productName): `픽업오더 주문접수`. Identifier: `com.whale.pickuporder.dev` (**temporary**. Changing it changes the app data folder).
+- For versions see `package.json` · `src-tauri/Cargo.toml`. Only the pitfalls:
+  - TypeScript is pinned to `~6.0.3`. typescript-eslint's peer range is `<6.1.0`, so do not use 6.1 or later (including 7.x). Do not change it to `^`.
+  - Rust is not pinned. No `rust-toolchain` file; use rustup's latest stable.
 
-## 기술 스택 / 명령어
+### Commands
 
-- 패키지 매니저: **pnpm**. Node 22.12 이상의 22.x, 24.x, 26 이상 (Vitest 5.1.0의 `engines`가 `^22.12.0 || ^24.0.0 || >=26.0.0`이라 23.x · 25.x는 지원하지 않는다. 개발 PC는 v24.21.0).
-- 앱 이름(productName): `픽업오더 주문접수`. 식별자(identifier): `com.whale.pickuporder.dev` (**임시값**. 바꾸면 앱 데이터 폴더가 달라진다).
-- 버전은 `package.json` · `src-tauri/Cargo.toml`을 본다. 주의할 것만 적는다:
-  - TypeScript는 `~6.0.3`로 고정한다. typescript-eslint의 peer 조건이 `<6.1.0`이라 6.1 이상(7.x 포함)은 쓰지 않는다. `^`로 바꾸지 말 것.
-  - Rust는 버전을 고정하지 않는다. `rust-toolchain` 파일 없이 rustup의 최신 stable을 쓴다.
+| Command | Does |
+|---|---|
+| `pnpm install` | Install dependencies |
+| `pnpm dev` | Run screens only in a browser (http://localhost:1420) |
+| `pnpm tauri dev` | Run as the desktop app (Linux needs system packages such as webkit2gtk) |
+| `pnpm build` | Type check, then build screens (`dist/`) |
+| `pnpm tauri build` | Build installers. Windows installers are built on a Windows PC |
+| `pnpm lint` | ESLint (warnings count as failures: `--max-warnings 0`) |
+| `pnpm format` / `pnpm format:check` | Prettier write / check |
+| `pnpm typecheck` | TypeScript type check (`tsconfig.json`, `tsconfig.node.json`) |
+| `pnpm test` | Run Vitest once |
+| `cd src-tauri && cargo fmt --check` | Rust format check |
+| `cd src-tauri && cargo clippy -- -D warnings` | Rust lint (warnings fail) |
+| `cd src-tauri && cargo test` | Rust tests |
 
-### 명령어
+- ① self-check order: `pnpm lint` → `pnpm typecheck` → `pnpm format:check` → `pnpm test` → `pnpm build` → the 3 Rust checks.
+- `any` is blocked by ESLint `@typescript-eslint/no-explicit-any: error`.
 
+### Dev environment · building installers
 
-| 명령                                            | 하는 일                                                          |
-| --------------------------------------------- | ------------------------------------------------------------- |
-| `pnpm install`                                | 의존성 설치                                                        |
-| `pnpm dev`                                    | 화면만 브라우저로 실행 ([http://localhost:1420](http://localhost:1420)) |
-| `pnpm tauri dev`                              | 데스크톱 앱으로 실행 (Linux는 webkit2gtk 등 시스템 패키지 필요)                  |
-| `pnpm build`                                  | 타입 검사 후 화면 빌드 (`dist/`)                                       |
-| `pnpm tauri build`                            | 설치 파일 빌드. Windows 설치 파일은 Windows PC에서 만든다                     |
-| `pnpm lint`                                   | ESLint (경고도 실패로 본다: `--max-warnings 0`)                       |
-| `pnpm format` / `pnpm format:check`           | Prettier 정리 / 검사                                              |
-| `pnpm typecheck`                              | TypeScript 타입 검사 (`tsconfig.json`, `tsconfig.node.json`)      |
-| `pnpm test`                                   | Vitest 한 번 실행                                                 |
-| `cd src-tauri && cargo fmt --check`           | Rust 서식 검사                                                    |
-| `cd src-tauri && cargo clippy -- -D warnings` | Rust 정적 검사 (경고도 실패)                                           |
-| `cd src-tauri && cargo test`                  | Rust 테스트                                                      |
+Setup steps (Linux verified · Windows · macOS unverified) and building a test `-setup.exe` on Linux are in `docs/dev-setup.md`. Only what agents need to know:
 
+- On the Linux dev PC (KDE Wayland), widget position · always-on-top are ignored, so start with `GDK_BACKEND=x11 pnpm tauri dev`.
+- Rust must resolve to `~/.cargo/bin/cargo` (rustup) first. If the distro `/usr/bin/cargo` is picked up, use `export PATH="$HOME/.cargo/bin:$PATH"`.
+- On Linux the auto-login token is stored in Secret Service (gnome-keyring). If the keyring is locked, `pnpm tauri dev` hangs or shows an unlock prompt, and it may fail in headless environments such as SSH.
+- **Production installers are built on Windows.** Linux · macOS builds (`-setup.exe`, unsigned) are for testing.
+- The app currently always uses the mock server (`createMockAuthApi`, `createMockStoreStatusApi`) (`src/app/App.tsx`). Installers built before switching to the real API are for testing.
 
-- ① 자체 검증 순서: `pnpm lint` → `pnpm typecheck` → `pnpm format:check` → `pnpm test` → `pnpm build` → Rust 검사 3종.
-- `any` 금지는 ESLint `@typescript-eslint/no-explicit-any: error`로 막는다.
+## Development rules
 
-### 개발 환경 준비 · 설치 파일 만들기
+> Rules agreed with the user. Ask the user before changing them.
 
-설치 순서(Linux 확인 · Windows · macOS 미확인)와 Linux에서 테스트용 `-setup.exe` 만드는 법은 `docs/dev-setup.md`에 있다. 에이전트가 알아야 할 것만 남긴다.
+### Branches
 
-- 리눅스 개발 PC(KDE Wayland)에서는 위젯 위치 · 항상 위가 무시되므로 `GDK_BACKEND=x11 pnpm tauri dev`로 켠다.
-- Rust는 `~/.cargo/bin/cargo`(rustup)가 먼저 잡혀야 한다. 배포판 `/usr/bin/cargo`가 잡히면 `export PATH="$HOME/.cargo/bin:$PATH"`.
-- Linux 자동 로그인 토큰은 Secret Service(gnome-keyring)에 저장한다. 키링이 잠겨 있으면 `pnpm tauri dev`가 멈추거나 잠금 해제 창이 뜨고, SSH처럼 화면 없는 환경에서는 실패할 수 있다.
-- **운영 배포용 설치 파일은 Windows에서 만든다.** Linux · macOS 빌드(`-setup.exe`, 서명 없음)는 테스트용이다.
-- 지금 앱은 모의 서버(`createMockAuthApi`, `createMockStoreStatusApi`)를 항상 쓴다(`src/app/App.tsx`). 실제 API로 바꾸기 전 설치 파일은 테스트용이다.
+- **`main` + work branches.** No `development` branch.
+- Work branches come from `main` and are named `feature/WHALEERPPO-<번호>-<짧은-영어-이름>`. Bug fixes use the `fix/` prefix. Example: `feature/WHALEERPPO-2-app-shell`
+- Code changes happen only on work branches. Work branches merge into `main` through a PR.
+- **GitHub remote**: the local repository's `origin` is GitHub `nalpari/whale-erp-pos` (public). Everything including `docs/` · `AGENTS.md` is pushed, and local and remote histories are identical.
+  - Push work branches with `git push -u origin <브랜치>` and open a PR; push `main` with `git push origin main` after merging locally (`pos-orchestrate` skill step 7.5).
+  - No force push · no GitHub Merge button. The repository is public, so never commit secrets · real personal data.
 
-## 개발 규칙
+### Code style
 
-> 사용자와 정한 규칙이다. 바꿀 때는 사용자에게 먼저 묻는다.
+- **TypeScript**: strict mode. No `any`. If a type is unknown, take `unknown` and narrow it.
+- **Lint · format**: screens use ESLint + Prettier, Rust uses rustfmt + clippy. Do not go to review ② with warnings left.
+- **Styling**: Tailwind CSS.
+- **Touch first**: every feature must be usable with finger taps. Do not build features that only appear on hover, or that need right-click · double-click.
+- **Names**: React component files in PascalCase, other files · folders in kebab-case. Code identifiers in English.
+- **Comments**: Korean. Write "why" rather than "what" the code does.
 
-### 브랜치
+### Structure
 
-- **`main` + 작업 브랜치** 방식이다. `development` 브랜치는 두지 않는다.
-- 작업 브랜치는 `main`에서 만들고, 이름은 `feature/WHALEERPPO-<번호>-<짧은-영어-이름>`이다. 버그 수정은 `fix/` 접두를 쓴다. 예: `feature/WHALEERPPO-2-app-shell`
-- 코드 변경은 작업 브랜치에서만 한다. 작업 브랜치는 PR로 `main`에 머지한다.
-- **GitHub 원격**: 로컬 저장소의 `origin`은 GitHub `nalpari/whale-erp-pos`(공개)다. `docs/` · `AGENTS.md`까지 모두 올리고, 로컬과 원격의 이력이 같다.
-  - 작업 브랜치는 `git push -u origin <브랜치>`로 올려 PR을 만들고, `main`은 로컬 머지 뒤 `git push origin main`으로 올린다(`pos-orchestrate` 스킬 7.5단계).
-  - 강제 푸시 · GitHub Merge 버튼은 쓰지 않는다. 공개 저장소이므로 비밀값 · 실제 개인정보를 커밋하지 않는다.
+- Follow the default Tauri layout: `src/` is the screens (React), `src-tauri/` is Rust.
+- Split screens by feature folder: `src/features/<기능>/` (e.g. `login`, `order-board`). Only things shared by several features go in `src/shared/`.
+- The screen state-management approach (library) is decided at the spec stage after looking at the order-receiving design.
 
-### 코드 스타일
+### Tests
 
-- **TypeScript**: 엄격 모드(strict). `any`는 쓰지 않는다. 타입을 모르면 `unknown`으로 받고 좁힌다.
-- **검사·정리**: 화면은 ESLint + Prettier, Rust는 rustfmt + clippy. 경고를 남긴 채 리뷰 ②로 넘기지 않는다.
-- **스타일링**: Tailwind CSS.
-- **터치 우선**: 손가락 탭으로 모든 기능을 쓸 수 있어야 한다. 마우스를 올렸을 때(hover)만 보이는 기능, 오른쪽 클릭 · 더블 클릭이 필요한 기능은 만들지 않는다.
-- **이름**: React 컴포넌트 파일은 PascalCase, 그 밖의 파일·폴더는 kebab-case. 코드 식별자는 영어.
-- **주석**: 한국어. 코드가 "무엇을" 하는지보다 "왜" 그렇게 하는지를 적는다.
+- Screens: Vitest + React Testing Library. Rust: `cargo test`.
+- Follow `test-driven-development` order (failing test → implementation → cleanup).
+- Until the backend API is decided, test against the mock server. Note in code comments that mock responses are assumptions.
 
-### 구조
+### Dependencies
 
-- Tauri 기본 구조를 따른다: `src/`는 화면(React), `src-tauri/`는 Rust.
-- 화면은 기능별 폴더로 나눈다: `src/features/<기능>/` (예: `login`, `order-board`). 여러 기능이 같이 쓰는 것만 `src/shared/`에 둔다.
-- 화면 상태 관리 방식(라이브러리)은 스펙 단계에서 주문 수신 구조를 보고 정한다.
+- Ask the user before adding a new library. Say what it is for and the alternatives.
 
-### 테스트
+### Privacy · logs
 
-- 화면: Vitest + React Testing Library. Rust: `cargo test`.
-- `test-driven-development` 순서(실패하는 테스트 → 구현 → 정리)로 진행한다.
-- 백엔드 API가 정해지기 전에는 모의 서버로 테스트한다. 모의 서버 응답은 가정임을 코드 주석에 적는다.
+- Never put customer names · contact info (including the last-4-digit phone search term) · card info · login passwords (store program password, Whale ERP password; in pre-T02-rework code, the representative's phone number) in logs or error reports. Refer to orders only by `orderId`.
+- Never put input values (phone numbers, store unique numbers, IDs, tokens, request · response bodies) in error messages · panic messages. These messages land verbatim in the log file (`app.log`) and the "로그 확인" screen. Log only through the functions in `src/shared/log/`.
 
-### 의존성
+### Commits
 
-- 새 라이브러리를 추가하기 전에 사용자에게 묻는다. 무엇을 왜 쓰는지와 대안을 함께 말한다.
+- Commits follow the global rule (`/ip-commit-push`).
+- Commits that belong to a Plane work item put `Refs: WHALEERPPO-<번호>` on the last body line (before the co-author line).
 
-### 개인정보 · 로그
+## OKF work report
 
-- 로그와 오류 보고에 고객 이름·연락처(휴대폰 번호 끝 4자리 검색어 포함)·카드 정보·로그인 비밀번호(매장 프로그램 비밀번호, 웨일ERP 비밀번호. T02 개편 전 코드는 대표 휴대폰 번호)를 남기지 않는다. 주문은 `orderId`로만 남긴다.
-- 오류 문구 · panic 메시지에 입력값(휴대폰 번호, 점포 고유번호, 아이디, 토큰, 요청 · 응답 본문)을 넣지 않는다. 이 문구들은 그대로 로그 파일(`app.log`)과 "로그 확인" 화면에 남는다. 로그는 `src/shared/log/`의 함수로만 남긴다.
+Each time a feature (task, one Plane work item) is built, leave a work report in [Open Knowledge Format (OKF) v0.2](https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/main/SPEC.md). The report must contain **what was done, how it was done, and the history**. Reading only this file should tell later readers "what, how, and through what process" it was built. Reports are written in Korean.
 
-### 커밋
-
-- 커밋 방식은 전역 규칙(`/ip-commit-push`)을 따른다.
-- Plane 작업 항목에 속한 커밋은 본문 마지막 줄(공동 작성자 줄 앞)에 `Refs: WHALEERPPO-<번호>`를 적는다.
-
-## OKF 작업 보고서
-
-기능(태스크, Plane 작업 항목 1개)을 하나 만들 때마다 [Open Knowledge Format(OKF) v0.2](https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/main/SPEC.md) 형식으로 작업 보고서를 남긴다. 보고서에는 **작업 내용, 작업 방법, 히스토리**를 반드시 담는다. 나중에 "무엇을, 어떻게, 어떤 과정을 거쳐" 만들었는지 이 파일만 보고 알 수 있어야 한다.
-
-- **위치·파일명**: `docs/okf/YYYY-MM-DD-<태스크-slug>.md` (태스크마다 파일 1개, 날짜는 시작일). 그 태스크의 워크트리(작업 브랜치)에 두고 태스크 커밋에 함께 넣는다.
-- **작성 시점**: 지시서를 보낼 때 `status: draft`로 만들고, 일이 생길 때마다 "히스토리"에 한 줄씩 더한다. 구현과 검증이 끝나면 나머지 절을 채운 뒤 사용자에게 결과를 보고한다.
-- **작성 주체**: 지휘 세션(`pos-boss`). 작업 세션의 보고를 그대로 옮기지 말고, 직접 확인한 검증 결과를 적는다.
-- **함께 갱신**:
-  - `docs/okf/index.md`: 보고서 목록. 형식은 `* [제목](./파일명.md) - 한 줄 설명`. 이 파일만 프런트매터 `okf_version: "0.2"`를 가질 수 있다.
-  - `docs/okf/log.md`: 날짜별 변경 이력. 최신순, 날짜 제목은 `## YYYY-MM-DD`.
-- **리뷰 후**: ② · ③ 리뷰 결과는 "히스토리"와 "검증"에 적는다. 사용자가 최종 승인하면 `verified`에 `human:<id>`와 시각을 추가하고 `status`를 `draft`에서 `stable`로 바꾼다. 리뷰에서 수정 요청이 나오면 반영한 내용을 본문에 덧붙인다.
-- **템플릿**: `docs/okf/TEMPLATE.md`를 복사해 쓴다. 이 프로젝트는 템플릿의 키를 모두 채우고(`verified`는 리뷰 후), 시각은 시간대를 포함한 ISO 8601(`2027-01-10T15:30:00+09:00`)로 쓴다. 본문의 주장이 특정 문서에 근거하면 각주 라벨을 `sources[].id`와 같게 붙인다.
+- **Location · file name**: `docs/okf/YYYY-MM-DD-<태스크-slug>.md` (one file per task, date = start date). Keep it in that task's worktree (work branch) and include it in the task commit.
+- **When to write**: create it with `status: draft` when sending the brief, and add a line to "히스토리" whenever something happens. When implementation and checks are done, fill in the remaining sections and then report results to the user.
+- **Author**: the orchestrator (`pos-boss`). Do not copy the worker session's report as is; write the check results you verified yourself.
+- **Update together**:
+  - `docs/okf/index.md`: list of reports. Format `* [제목](./파일명.md) - 한 줄 설명`. Only this file may carry the front matter `okf_version: "0.2"`.
+  - `docs/okf/log.md`: change history by date. Newest first, date headings `## YYYY-MM-DD`.
+- **After review**: record ② · ③ review results in "히스토리" and "검증". When the user gives final approval, add `human:<id>` and the time to `verified` and change `status` from `draft` to `stable`. If a review asks for changes, append what was applied to the body.
+- **Template**: copy `docs/okf/TEMPLATE.md`. This project fills every key in the template (`verified` after review) and writes times in ISO 8601 with time zone (`2027-01-10T15:30:00+09:00`). When a claim in the body rests on a specific document, give its footnote label the same value as `sources[].id`.

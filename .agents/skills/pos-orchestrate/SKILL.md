@@ -1,71 +1,73 @@
 ---
 name: pos-orchestrate
-description: whale-smart-pos 지휘 세션(pos-boss) 절차. 태스크 계획 승인 · 워크트리 만들기 · Orca로 작업 세션이나 리뷰 세션 열기 · 지시서 쓰기 · 작업 보고 확인 · 커밋 · PR · PR 봇 리뷰 · 머지 · 정리(세션 닫기, 워크트리 · 브랜치 삭제, 명세 보관소 맞추기)를 할 때 쓴다. 작업 세션은 쓰지 않는다.
+description: Procedure for the whale-smart-pos orchestrator session (pos-boss). Use it for task plan approval · creating worktrees · opening worker or review sessions with Orca · writing briefs · checking work reports · commits · PRs · PR bot review · merges · cleanup (closing sessions, deleting worktrees · branches, syncing the spec store). Worker sessions do not use it.
 ---
 
-# 싱글 콘솔 오케스트레이션 (2026-11-16 확정)
+# Single-console orchestration (decided 2026-11-16)
 
-> `AGENTS.md`에서 옮겨 왔다(2026-12-01). 세션 역할 표는 `AGENTS.md`에 있다.
+> Moved out of `AGENTS.md` (2026-12-01). The session role table is in `AGENTS.md`. Written in English (2026-12-03); replies to the user, briefs' Korean UI text, `docs/`, OKF reports and commit messages stay in Korean.
 
-사용자는 **지휘 세션 하나**에서 명령 · 승인 · "커밋해"만 한다. 구현과 ①~③ 검증 · 리뷰는 태스크마다 따로 연 **작업 세션**이 한다.
+The user only gives commands · approvals · "커밋해" in **a single orchestrator session**. Implementation and ① self-check are done by a **worker session** opened per task; ② · ③ reviews are done by a **review session** opened fresh for each stage.
 
-## 순서
+## Steps
 
-1. **계획 승인**: 지휘 세션이 태스크의 계획(바꿀 파일, 완료 기준, 정해지지 않은 것)을 보이고 사용자 승인을 받는다.
-2. **워크트리**: 지휘 세션이 태스크마다 워크트리 하나를 만든다.
-   - 위치: `~/.whale-smart-pos-worktrees/T<번호>-<짧은-영어-이름>` (예: `T00-project-skeleton`)
-   - 브랜치: "개발 규칙 > 브랜치"의 이름 규칙. `main`에서 만든다.
-   - 만들기 전에 같은 이름의 폴더 · 브랜치 · 세션이 없는지 확인한다.
-3. **세션 열기 (2026-11-18 변경)**: 지휘 세션이 Orca로 연다. 사용자에게 따로 부탁하지 않는다.
-   1. 그 워크트리에서 `pnpm install` (워크트리는 `node_modules`를 공유하지 않는다).
-   2. `orca-ide agent launch --agent claude --model claude-sonnet-5-5 --surface terminal --worktree "path:<워크트리>" --prompt "<지시서>" --json`. 지시서를 이때 같이 넘기므로 4단계의 "지시서 보내기"를 겸한다. whale-smart-pos는 Orca 프로젝트로 등록돼 있다(2026-11-18).
-   3. `ListAgents`와 프로세스 작업 폴더로 그 워크트리의 세션이 **하나뿐인지** 확인한다. 둘 이상이면 사용자에게 알린다.
-   4. 세션 이름은 Orca가 정한 것(예: `t11-printer-revision-d3`)을 그대로 쓴다. 작업 세션은 스스로 `/rename`을 할 수 없다.
-   - Linux에서 Orca 밖의 셸은 `orca`가 화면 읽기 프로그램을 가리킬 수 있으므로 반드시 `orca-ide`를 쓴다. Orca를 쓸 수 없으면 사용자에게 `claude --model claude-sonnet-5-5`로 열어 달라고 부탁한다.
-4. **지시서 보내기**: 3단계에서 세션을 열 때 지시서를 같이 넘긴다(지시서에 "pos-boss에게 SendMessage로 회신"을 넣는다). 추가 지시는 작업 세션 목록에서 이름을 확인한 뒤 `SendMessage`로 보낸다. 같은 이름이 둘이거나 없으면 사용자에게 묻는다. 세션을 열기 전에 워크트리에 OKF 보고서 초안을 만들고 히스토리 첫 줄을 적는다.
-5. **구현 · 검증 · 리뷰 (2026-11-27 변경)**: 작업 세션이 구현하고 ① 자체 검증을 한다. ②와 ③은 지휘 세션이 **단계마다 새로 연 리뷰 세션**(Orca, `--model claude-opus-5-5`, 같은 워크트리)에 맡긴다. 지적은 작업 세션이 고치고 다음 단계로 간다(같은 단계를 다시 돌리지 않는다). 단, **머지 블로커**는 고친 뒤 그 단계를 새 리뷰 세션으로 다시 돌린다(7.5단계 4).
-6. **확인**: 작업 세션이 보고하면 지휘 세션이 워크트리의 diff와 명령 결과를 직접 확인한다. 보고를 그대로 믿지 않는다.
-7. **보고 · 커밋**: 지휘 세션이 사용자에게 결과를 보고하고, OKF 보고서를 쓴다. 사용자가 "커밋해"라고 하면 지휘 세션이 그 워크트리에서 **반드시 `/ip-commit-push` 스킬을 불러** 커밋한다(직접 `git commit`을 치지 않는다).
-7.5. **PR · PR 리뷰 (2026-11-27 사용자 결정, 2026-12-01 변경)**: 흐름은 **1 개발 → 2 `superpowers:requesting-code-review` → 3 `pr-review-toolkit:review-pr` → 4 PR → 5 PR 봇 리뷰(PR-Agent) → 머지**다. 2 · 3은 단계마다 새 리뷰 세션(Opus 5.5)에서 한다. 5는 PR을 만들면 GitHub 워크플로(`.github/workflows/pr-agent.yml`)가 저절로 돌린다. 태스크마다 PR 1개다. (2026-11-27 ~ 11-30에는 5 `code-review:code-review` · 6 `ip-code-review-claude`를 새 리뷰 세션에서 했다.)
-   1. 커밋 뒤 로컬 `main`에 머지하기 **전에** 작업 브랜치를 `origin`(GitHub `nalpari/whale-erp-pos`)에 올리고 `main` 대상 PR을 만든다. 본문에는 무엇을 왜 바꿨는지, 관련 스펙 구간, 완료 기준을 적는다.
-   2. PR 봇(PR-Agent)은 PR이 열리면 리뷰 · PR 설명 자동 작성(`auto_describe`) · 개선 제안(`auto_improve`)을 PR 댓글로 남기고 Buzz 「Whale ERP PR Review」 채널에 올린다. 지휘 세션은 봇 댓글을 읽고 **지적마다 머지 블로커 · 아님으로 나눠 이유와 함께 사용자에게 보고하고, 사용자가 확인한다**. 봇이 PR 본문을 고쳐 쓸 수 있으므로 작업 내용은 댓글로도 남긴다. 워크플로 파일은 지휘 세션이 고치지 않는다.
-   3. 봇 지적 중 고치기로 한 것은 작업 세션이 고치고, 사용자 "커밋해" 뒤 지휘 세션이 `/ip-commit-push`로 커밋해 같은 브랜치에 다시 올린다.
-   4. **PR 댓글과 블로커 재리뷰 (2026-11-27 사용자 결정)**:
-      - PR을 만들면 지휘 세션이 **작업 내용**(무엇을 · 왜 바꿨는지, 검증 결과)을 PR 댓글로 남긴다.
-      - 리뷰 단계마다 지휘 세션이 **지적별 해결 방안**(고친 커밋, 또는 그대로 둔 이유)을 PR 댓글로 남긴다.
-      - 리뷰 단계에서 **머지 블로커**가 나오면: 작업 세션이 고친다 → 사용자 "커밋해" 뒤 커밋 · 푸시 → 해결 댓글 → **같은 단계를 다시 돌린다** → 블로커가 없을 때까지 반복한다. 단, **같은 머지 블로커로 다시 돌린 리뷰가 2회 연속 실패**하면 고치기를 멈추고, 블로커 원인과 해결 선택지(A/B + 1/2)를 정리해 사용자에게 보고한다(AGENTS.md 「리뷰 운영 규칙」, 2026-12-01). ② · ③은 새 리뷰 세션으로, PR 봇은 지휘 세션이 PR에 `/review` 댓글(`gh pr comment`)을 달아 다시 돌린다. 봇 리뷰에 블로커가 없으면 머지한다.
-      - 블로커가 아닌 지적은 고치거나 이유를 적고 다음 단계로 간다(같은 단계를 다시 돌리지 않는다).
-   5. 사용자가 "머지해"라고 하면 로컬에서 `git merge --no-ff`로 머지하고 `main`을 푸시한다. GitHub의 Merge 버튼은 쓰지 않는다(로컬과 원격 이력을 같게 둔다). PR은 그 커밋이 `main`에 들어가면 자동으로 Merged가 된다.
-8. **정리 (지휘 세션이 한다, 2026-11-16 사용자 결정)**: `main`에 머지되고 사용자가 OKF를 승인하면, 지휘 세션이 작업 세션을 닫고 워크트리와 브랜치를 지운다. 사용자에게 따로 묻지 않는다.
-   1. 확인: 워크트리에 고친 파일이 없고(`git status --porcelain`이 빈 값), 브랜치가 `main`에 머지됐고(`git branch --merged main`), 작업 세션이 쉬는 중(idle)인지 본다. 하나라도 아니면 멈추고 사용자에게 알린다.
-   2. 작업 세션 닫기: 그 세션의 Claude Code 프로세스(작업 폴더가 그 워크트리인 프로세스)를 찾아 정상 종료 신호(SIGTERM)를 보낸다. 터미널 창은 남고 Claude만 끝난다.
-   3. `git worktree remove <워크트리>` → `git branch -d <브랜치>` (`-D`로 강제 삭제하지 않는다).
-   4. **명세 보관소 맞추기 (2026-11-24 사용자 결정)**: 그 태스크에서 `docs/specs`가 바뀌었으면 명세 보관소(spec-store `whalepos`)도 고친다. 스펙 결정이 바뀐 S- · 정책 · 기능 항목을 고치고, `node scripts/spec-to-dc.mjs docs/specs <스크래치 폴더>`로 만든 HTML로 「문서」의 DC 항목(스크립트의 `DC_IDS`)을 바꾼다. 새 스펙이면 DC 항목을 새로 만들고 `DC_IDS`에 더한다. DC 맨 위 설명의 기준 날짜 · 저장소 커밋도 고친다.
+1. **Plan approval**: the orchestrator shows the task plan (files to change, completion criteria, open questions) and gets the user's approval.
+2. **Worktree**: the orchestrator creates one worktree per task.
+   - Location: `~/.whale-smart-pos-worktrees/T<번호>-<짧은-영어-이름>` (e.g. `T00-project-skeleton`)
+   - Branch: the naming rule in "Development rules > Branches". Created from `main`.
+   - Before creating, check that no folder · branch · session with the same name exists.
+3. **Open the session (changed 2026-11-18)**: the orchestrator opens it with Orca. Do not ask the user to do it.
+   1. Run `pnpm install` in that worktree (worktrees do not share `node_modules`).
+   2. `orca-ide agent launch --agent claude --model claude-sonnet-5-5 --surface terminal --worktree "path:<워크트리>" --prompt "<지시서>" --json`. The brief is passed here, which also covers "send the brief" in step 4. whale-smart-pos is registered as an Orca project (2026-11-18).
+   3. Use `ListAgents` and the process working directories to confirm there is **exactly one** session for that worktree. If there are more, tell the user.
+   4. Use the session name Orca chose (e.g. `t11-printer-revision-d3`) as is. Worker sessions cannot `/rename` themselves.
+   - On Linux, outside Orca, `orca` may point to the screen reader, so always use `orca-ide`. If Orca is unavailable, ask the user to open `claude --model claude-sonnet-5-5`.
+4. **Send the brief**: pass the brief when opening the session in step 3 (include "reply to pos-boss with SendMessage"). For follow-up instructions, check the name in the worker session list and use `SendMessage`. If two sessions share the name or none exists, ask the user. Before opening the session, create the OKF report draft in the worktree and write the first history line.
+5. **Implement · check · review (changed 2026-11-27)**: the worker session implements and runs ① self-check. The orchestrator hands ② and ③ to **a review session opened fresh for each stage** (Orca, `--model claude-opus-5-5`, same worktree). The worker session fixes findings and moves to the next stage (the same stage is not rerun). Only **merge blockers** are fixed and then the stage is rerun in a new review session (step 7.5-4).
+6. **Verify**: when the worker session reports, the orchestrator checks the worktree diff and command results itself. Never take the report at face value.
+7. **Report · commit**: the orchestrator reports results to the user and writes the OKF report. When the user says "커밋해", the orchestrator commits in that worktree by **always invoking the `/ip-commit-push` skill** (never type `git commit` directly).
+7.5. **PR · PR review (user decision 2026-11-27, changed 2026-12-01)**: the flow is **1 develop → 2 `superpowers:requesting-code-review` → 3 `pr-review-toolkit:review-pr` → 4 PR → 5 PR bot review (PR-Agent) → merge**. 2 · 3 run in a new review session (Opus 5.5) per stage. 5 runs automatically via the GitHub workflow (`.github/workflows/pr-agent.yml`) when the PR opens. One PR per task. (From 2026-11-27 to 11-30, stages 5 `code-review:code-review` · 6 `ip-code-review-claude` ran in new review sessions.)
+   1. After committing and **before** merging into local `main`, push the work branch to `origin` (GitHub `nalpari/whale-erp-pos`) and open a PR against `main`. The body says what changed and why, the relevant spec sections, and the completion criteria (in Korean).
+   2. When the PR opens, the PR bot (PR-Agent) posts a review · auto PR description (`auto_describe`) · improvement suggestions (`auto_improve`) as PR comments and posts to the Buzz channel 「Whale ERP PR Review」. The orchestrator reads the bot comments, **sorts each finding into merge blocker · not blocker with reasons, reports to the user, and the user confirms**. The bot may rewrite the PR body, so also leave the work summary as a comment. The orchestrator never edits the workflow file.
+   3. Bot findings chosen for fixing are fixed by the worker session; after the user says "커밋해", the orchestrator commits with `/ip-commit-push` and pushes to the same branch.
+   4. **PR comments and blocker re-review (user decision 2026-11-27)**:
+      - When the PR is opened, the orchestrator leaves the **work summary** (what · why, check results) as a PR comment.
+      - At each review stage, the orchestrator leaves a **resolution per finding** (the fixing commit, or why it was left) as a PR comment.
+      - When a review stage finds a **merge blocker**: the worker session fixes it → after the user says "커밋해", commit · push → resolution comment → **rerun the same stage** → repeat until there are no blockers. However, if **a rerun review fails twice in a row on the same merge blocker**, stop fixing, and report the blocker's cause and resolution options (A/B + 1/2) to the user (AGENTS.md "Review operating rules", 2026-12-01). ② · ③ rerun in a new review session; the PR bot reruns when the orchestrator comments `/review` on the PR (`gh pr comment`). Merge once the bot review has no blockers.
+      - Non-blocker findings are fixed or given a reason, then move to the next stage (the same stage is not rerun).
+   5. When the user says "머지해", merge locally with `git merge --no-ff` and push `main`. Do not use GitHub's Merge button (keep local and remote histories identical). The PR becomes Merged automatically once its commit lands in `main`.
+8. **Cleanup (done by the orchestrator, user decision 2026-11-16)**: once merged into `main` and the user approves the OKF report, the orchestrator closes the worker session and deletes the worktree and branch. Do not ask the user separately.
+   1. Check: the worktree has no modified files (`git status --porcelain` is empty), the branch is merged into `main` (`git branch --merged main`), and the worker session is idle. If any of these fails, stop and tell the user.
+   2. Close the worker session: find its Claude Code process (the process whose working directory is that worktree) and send a normal termination signal (SIGTERM). The terminal window stays; only Claude exits.
+   3. `git worktree remove <워크트리>` → `git branch -d <브랜치>` (never force-delete with `-D`).
+   4. **Sync the spec store (user decision 2026-11-24)**: if the task changed `docs/specs`, update the spec store (spec-store `whalepos`) too. Update the S- · policy · feature items whose spec decisions changed, and replace the DC items under 「문서」 (`DC_IDS` in the script) with the HTML built by `node scripts/spec-to-dc.mjs docs/specs <스크래치 폴더>`. For a new spec, create a new DC item and add it to `DC_IDS`. Also update the base date · repository commit in the description at the top of each DC item. Spec-store content stays in Korean.
 
-## 지시서에 반드시 넣을 것
+## What every brief must include
 
-1. 답변은 한국어로. 이 문서(`AGENTS.md`)를 먼저 읽는다.
-2. 커밋 · 푸시 · 머지는 하지 않는다 (지휘 세션이 "커밋해" 뒤에 한다).
-3. 자기 워크트리 밖의 파일을 고치지 않는다. 워크트리 안의 `docs/okf/`는 지휘 세션이 쓰므로 고치지 않는다.
-4. 정해지지 않은 것은 만들지 말고 멈춰서 선택지와 함께 보고한다.
-5. 새 라이브러리를 추가하기 전에 보고하고 기다린다.
-6. 태스크 목표, Plane 번호, 관련 스펙 · 태스크 문서 경로, 완료 기준.
-7. 지시서를 받으면 자기 모델 이름을 회신한다. 구현 세션은 ①까지 하고 ② · ③ 리뷰를 스스로 하지 않는다(지휘 세션이 새 리뷰 세션을 연다). 리뷰 세션 지시서에는 그 단계의 스킬 이름과 「코드는 고치지 말고 지적만 보고」를 넣는다.
-8. 끝나면 보고할 것: 완료 기준마다 "됨 · 안 됨(이유)", 바꾼 파일, ① 명령과 결과. 리뷰 세션은 지적 건수와 내용(심각도 · 파일 · 줄 · 고칠 방법)과 리뷰에 쓴 모델.
-9. 화면이 있는 태스크는 끝 보고에 실제 창 확인 순서(준비 · 동작 · 기대 결과)를 넣는다 (지휘 세션이 `docs/test-scenarios/`로 정리).
+Briefs are written in Korean (worker sessions reply to the user's orchestrator in Korean).
 
-## 모델 사용 규칙 (2026-11-17 사용자 결정)
+1. Reply in Korean. Read this repository's `AGENTS.md` first.
+2. Do not commit · push · merge (the orchestrator does it after "커밋해").
+3. Do not edit files outside your own worktree. Inside the worktree, do not edit `docs/okf/`; the orchestrator writes it.
+4. Do not build anything undecided; stop and report with options.
+5. Report and wait before adding a new library.
+6. Task goal, Plane number, relevant spec · task document paths, completion criteria.
+7. On receiving the brief, reply with your model name. Implementation sessions go only up to ① and never run ② · ③ reviews themselves (the orchestrator opens new review sessions). Review-session briefs include that stage's skill name and 「코드는 고치지 말고 지적만 보고」 (do not edit code; only report findings).
+8. Report when done: "됨 · 안 됨(이유)" per completion criterion, changed files, ① commands and results. Review sessions report the number of findings and their contents (severity · file · line · how to fix) and the model used for the review.
+9. Tasks with screens include real-window check steps (setup · action · expected result) in the final report (the orchestrator turns them into `docs/test-scenarios/`).
 
-| 일 | 모델 | 방법 |
+## Model rules (user decision 2026-11-17)
+
+| Work | Model | How |
 |---|---|---|
-| 구현 · ① 자체 검증 | **Sonnet 5.5** | 지휘 세션이 Orca로 `--model claude-sonnet-5-5`를 붙여 켠다 (순서 3단계) |
-| ② · ③ 리뷰 | **Opus 5.5** | 지휘 세션이 리뷰 단계마다 Orca로 새 세션을 `--model claude-opus-5-5`로 연다 (2026-11-27 변경. 그 전에는 구현 세션 안의 Opus 서브에이전트로 했다). ④ PR 봇은 GitHub 워크플로의 모델(PR-Agent 설정)을 쓴다 |
-| 지휘 세션 (`pos-boss`) | Opus 5.5 | 계획 · 확인 · 문서 |
+| Implementation · ① self-check | **Sonnet 5.5** | The orchestrator starts it with Orca using `--model claude-sonnet-5-5` (step 3) |
+| ② · ③ reviews | **Opus 5.5** | For each review stage, the orchestrator opens a new session with Orca using `--model claude-opus-5-5` (changed 2026-11-27; earlier this ran as an Opus subagent inside the implementation session). ④ PR bot uses the model in the GitHub workflow (PR-Agent config) |
+| Orchestrator (`pos-boss`) | Opus 5.5 | Planning · verification · documents |
 
-- 지휘 세션은 지시서 회신에서 작업 세션의 모델을 확인하고, Sonnet 5.5가 아니면 사용자에게 알린다.
-- 리뷰 스킬이 서브에이전트 모델을 지정할 수 없는 경우가 있으면 작업 세션은 멈추고 보고한다 (임의로 Sonnet으로 리뷰하지 않는다).
+- The orchestrator checks the worker session's model in its reply to the brief, and tells the user if it is not Sonnet 5.5.
+- If a review skill cannot set the subagent model, the worker session stops and reports (never review with Sonnet on its own initiative).
 
-## 사용자에게 보이게 하기
+## Keeping the user informed
 
-- 사용자는 작업 세션 안을 보지 않는다. 지휘 세션은 지시서를 보낼 때와 보고를 받을 때마다 `[T<번호>]` 이정표와 함께 한두 줄로 알린다.
-- 서로 의존하지 않는 태스크는 작업 세션을 여러 개 열어 동시에 진행할 수 있다.
+- The user does not look inside worker sessions. Each time the orchestrator sends a brief or receives a report, it tells the user in one or two lines with a `[T<번호>]` milestone.
+- Tasks that do not depend on each other can run in parallel with several worker sessions.
