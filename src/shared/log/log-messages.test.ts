@@ -8,6 +8,12 @@ function expectNoSecrets(text: string) {
 }
 
 describe("logMessages", () => {
+  it("주문설정 번호대 저장은 저장된 번호대만 남긴다", () => {
+    expect(
+      logMessages.orderSettingsPickupRangeSaved({ start: 300, end: 399 }),
+    ).toBe("주문설정 저장: 픽업번호 번호대(저장된 값) 300~399");
+  });
+
   it("로그인 성공 · 실패는 계정 종류와 사유 종류만 남긴다", () => {
     expect(logMessages.loginSucceeded("store")).toBe(
       "로그인 성공: 점포번호 계정",

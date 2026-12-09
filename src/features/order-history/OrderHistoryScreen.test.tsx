@@ -30,6 +30,9 @@ import { AppShellProvider } from "../app-shell/AppShellContext";
 import { SEARCH_DELAY_MS } from "./OrderHistoryScreen";
 import { HISTORY_TEXTS } from "./history-texts";
 
+// 픽업번호를 #1부터 보던 기존 테스트라, 모의 서버 번호대를 1부터 둔다 (기본 900 ~ 999, SPEC-settings-order 14장).
+const ONE_BASED = { start: 1, end: 9999 };
+
 const sent = vi.hoisted(() => ({ lines: [] as string[] }));
 vi.mock("@tauri-apps/plugin-log", () => {
   const push = async (m: string) => {
@@ -55,7 +58,9 @@ function renderHistory(
     printerSettings?: PrinterSettings;
   } = {},
 ) {
-  const backend = options.backend ?? createMockOrderBackend({ delayMs: 0 });
+  const backend =
+    options.backend ??
+    createMockOrderBackend({ delayMs: 0, pickupRange: ONE_BASED });
   const fetchPage = vi.fn((q: HistoryQuery) => backend.historyApi.fetchPage(q));
   const history: OrderHistoryApi = {
     fetchPage,
@@ -260,7 +265,10 @@ describe("목록 · 탭 · 요약 (2.3 · 2.4)", () => {
       .fn()
       .mockRejectedValueOnce(new Error("서버 오류 q=1234"))
       .mockImplementation((q: HistoryQuery) =>
-        createMockOrderBackend({ delayMs: 0 }).historyApi.fetchPage(q),
+        createMockOrderBackend({
+          delayMs: 0,
+          pickupRange: ONE_BASED,
+        }).historyApi.fetchPage(q),
       );
     await openHistory({ history: { fetchPage } });
     expect(screen.getByText(HISTORY_TEXTS.listFailed)).toBeInTheDocument();
@@ -310,7 +318,10 @@ describe("검색 (2.2)", () => {
   });
 
   it("픽업번호 · 휴대폰 끝 4자리 · 주문번호로 찾는다 (기간과 상관없이)", async () => {
-    const { backend } = await openHistory();
+    // 오늘 주문도 기본 번호대(#900부터)로 매겨, 지난 날 주문(#900)과 같은 번호가 되게 한다.
+    const { backend } = await openHistory({
+      backend: createMockOrderBackend({ delayMs: 0 }),
+    });
     act(() => backend.dev.addOrders(1));
     await flush();
     const input = screen.getByRole("textbox", {
@@ -321,10 +332,10 @@ describe("검색 (2.2)", () => {
       await advance(SEARCH_DELAY_MS);
     };
     await press(button("어제")); // 오늘 주문이 기간 밖이어도 검색에는 나온다
-    await search("#1");
+    await search("#900");
     const times = () =>
       screen.getAllByRole("listitem").map((li) => li.textContent ?? "");
-    // 지난 날 주문(#1)도 있지만, 기간 밖인 오늘 주문(11.19 15:00)이 함께 나와야 한다
+    // 지난 날 주문(#900)도 있지만, 기간 밖인 오늘 주문(11.19 15:00)이 함께 나와야 한다
     expect(times().some((t) => t.includes("11.19 15:00"))).toBe(true);
     expect(times().length).toBeGreaterThan(1);
     await search("0000"); // 모의 주문의 휴대폰 끝 4자리
@@ -740,7 +751,10 @@ describe("상세 (3장)", () => {
   });
 
   it("상세를 못 불러오면 안내와 [다시 시도], [← 이전]은 그대로 쓸 수 있다", async () => {
-    const backend = createMockOrderBackend({ delayMs: 0 });
+    const backend = createMockOrderBackend({
+      delayMs: 0,
+      pickupRange: ONE_BASED,
+    });
     const fetchDetail = vi
       .fn()
       .mockRejectedValueOnce(new Error("fail"))
@@ -793,7 +807,10 @@ describe("다른 메인 탭 (11장 C)", () => {
 
 describe("실패 문구", () => {
   it("서버가 상태 변경에 실패하면 「#번호 …」 토스트를 보인다", async () => {
-    const backend = createMockOrderBackend({ delayMs: 0 });
+    const backend = createMockOrderBackend({
+      delayMs: 0,
+      pickupRange: ONE_BASED,
+    });
     const view = await openHistory({
       backend,
       api: { changeStatus: () => Promise.reject(new Error("x")) },
@@ -815,7 +832,10 @@ describe("어긋남 · 늦은 응답 (② 리뷰)", () => {
     screen.getAllByRole("listitem")[0].querySelector("button")!;
 
   it("늦게 온 옛 응답이 새 조건의 화면을 덮지 않는다", async () => {
-    const backend = createMockOrderBackend({ delayMs: 0 });
+    const backend = createMockOrderBackend({
+      delayMs: 0,
+      pickupRange: ONE_BASED,
+    });
     const yesterday = new Date(2026, 10, 18).getTime();
     const late: (() => void)[] = [];
     const fetchPage = (q: HistoryQuery) =>
@@ -878,7 +898,10 @@ describe("어긋남 · 늦은 응답 (② 리뷰)", () => {
   });
 
   it("이 화면의 상태가 서버와 어긋나 거절되면 안내하고 다시 불러온다", async () => {
-    const backend = createMockOrderBackend({ delayMs: 0 });
+    const backend = createMockOrderBackend({
+      delayMs: 0,
+      pickupRange: ONE_BASED,
+    });
     backend.dev.addOrders(1);
     // 주문 수신 목록에는 없고(다시 연결 중 등) 주문내역 서버에는 있는 주문
     await openHistory({
@@ -941,13 +964,13 @@ describe("값 검증 (③ 리뷰)", () => {
   it("상세에 들어갔다 나와도 검색어 · 안내가 그대로다", async () => {
     const { fetchPage } = await openHistory();
     await press(button("최근 한 달"));
-    fireEvent.change(input(), { target: { value: "1" } });
+    fireEvent.change(input(), { target: { value: "900" } });
     await advance(SEARCH_DELAY_MS);
     await press(firstRow());
     await press(button(HISTORY_TEXTS.back));
-    expect(input()).toHaveValue("1");
+    expect(input()).toHaveValue("900");
     expect(screen.getByText(HISTORY_TEXTS.searchNotice)).toBeInTheDocument();
-    expect(lastQuery(fetchPage).q).toBe("1");
+    expect(lastQuery(fetchPage).q).toBe("900");
   });
 
   it("단계마다 파란 강조는 다음 단계 버튼 하나뿐이다", async () => {
@@ -972,7 +995,10 @@ describe("값 검증 (③ 리뷰)", () => {
   });
 
   it("다시 불러오기가 실패하면 낡은 상태 버튼을 막고 안내한다", async () => {
-    const backend = createMockOrderBackend({ delayMs: 0 });
+    const backend = createMockOrderBackend({
+      delayMs: 0,
+      pickupRange: ONE_BASED,
+    });
     let broken = false;
     const fetchDetail = (id: string) =>
       broken
@@ -1077,7 +1103,10 @@ describe("탭을 누를 때마다 새로 고침", () => {
   });
 
   it("상세가 열려 있으면 그 상세도 다시 불러온다", async () => {
-    const backend = createMockOrderBackend({ delayMs: 0 });
+    const backend = createMockOrderBackend({
+      delayMs: 0,
+      pickupRange: ONE_BASED,
+    });
     const fetchDetail = vi.fn((id: string) =>
       backend.historyApi.fetchDetail(id),
     );
@@ -1123,7 +1152,10 @@ describe("탭을 누를 때마다 새로 고침", () => {
   });
 
   it("조회 중에 목록이 비어 생기는 0 위치는 기억하지 않는다", async () => {
-    const backend = createMockOrderBackend({ delayMs: 0 });
+    const backend = createMockOrderBackend({
+      delayMs: 0,
+      pickupRange: ONE_BASED,
+    });
     let gate: Promise<void> | null = null;
     const fetchPage = (q: HistoryQuery) =>
       gate

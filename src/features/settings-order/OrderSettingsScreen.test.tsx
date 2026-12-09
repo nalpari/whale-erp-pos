@@ -14,6 +14,7 @@ import {
   type OrderSettingsApi,
 } from "../../shared/api/order-settings";
 import { REQUEST_TIMEOUT_MS } from "../../shared/api/with-timeout";
+import { logMessages } from "../../shared/log/log-messages";
 import { OrderSettingsApiContext } from "../../shared/api/order-settings-context";
 import { createMockStoreStatusApi } from "../../shared/api/store-status";
 import { createFakeLogApi } from "../../shared/log/log-api";
@@ -26,7 +27,10 @@ import { createFakeWindow } from "../../test/fakes";
 import { AppShell } from "../app-shell/AppShell";
 import { AppShellProvider } from "../app-shell/AppShellContext";
 import { OrderSettingsScreen } from "./OrderSettingsScreen";
-import { ORDER_SETTINGS_TEXTS as T } from "./order-settings-texts";
+import {
+  KEYPAD_TEXTS as K,
+  ORDER_SETTINGS_TEXTS as T,
+} from "./order-settings-texts";
 
 vi.mock("@tauri-apps/plugin-log", () => {
   const noop = async () => {};
@@ -36,6 +40,22 @@ vi.mock("@tauri-apps/plugin-log", () => {
 const group = (label: string) => screen.getByRole("group", { name: label });
 const radio = (label: string, minutes: number) =>
   within(group(label)).getByRole("radio", { name: `${minutes}분` });
+
+const field = (name: string) =>
+  within(group(T.pickupRange.label)).getByRole("button", { name });
+const saveButton = () =>
+  within(group(T.pickupRange.label)).getByRole("button", {
+    name: T.pickupRange.save,
+  });
+/** 칸을 눌러 키패드를 열고 숫자를 누른 뒤 [확인]. */
+function typeRange(name: string, digits: string) {
+  fireEvent.click(field(name));
+  const pad = screen.getByRole("dialog", { name });
+  for (const d of digits) {
+    fireEvent.click(within(pad).getByRole("button", { name: d }));
+  }
+  fireEvent.click(within(pad).getByRole("button", { name: K.confirm }));
+}
 
 function mountShell(
   accountType: Session["accountType"],
@@ -102,19 +122,30 @@ describe("주문설정 화면", () => {
         expect(save).toHaveBeenLastCalledWith({
           autoCancelMinutes: 5,
           arrivalMinMinutes: 30,
+          pickupRange: { start: 900, end: 999 },
         }),
       );
-      await waitFor(() =>
-        expect(api.current()).toEqual({
-          autoCancelMinutes: 5,
-          arrivalMinMinutes: 30,
-        }),
-      );
+      expect(saveButton()).toBeDisabled();
+      typeRange(T.pickupRange.start, "300");
+      typeRange(T.pickupRange.end, "399");
+      fireEvent.click(saveButton());
+      await screen.findByText(T.pickupRange.pending({ start: 300, end: 399 }));
+      expect(api.current()).toMatchObject({
+        autoCancelMinutes: 5,
+        arrivalMinMinutes: 30,
+        pickupRange: { start: 300, end: 399 },
+        activePickupRange: { start: 900, end: 999 },
+      });
       view.unmount();
 
       mountShell(accountType, api);
       await waitFor(() => expect(radio(T.autoCancel.label, 5)).toBeChecked());
       expect(radio(T.arrivalMin.label, 30)).toBeChecked();
+      expect(field(T.pickupRange.start)).toHaveTextContent("300");
+      expect(field(T.pickupRange.end)).toHaveTextContent("399");
+      expect(
+        screen.getByText(T.pickupRange.pending({ start: 300, end: 399 })),
+      ).toBeInTheDocument();
     },
   );
 
@@ -218,6 +249,83 @@ describe("주문설정 화면", () => {
       }
     });
 
+    it("번호대 저장도 서버에 저장됐으면 다시 읽어 새 번호대를 보인다", async () => {
+      vi.useFakeTimers();
+      try {
+        const api = timeoutApi(() => false, true);
+        const load = vi.spyOn(api, "load");
+        render(<OrderSettingsScreen onSavingChange={() => {}} api={api} />);
+        await tick(0);
+        typeRange(T.pickupRange.start, "300");
+        typeRange(T.pickupRange.end, "399");
+        fireEvent.click(saveButton());
+        await tick(REQUEST_TIMEOUT_MS);
+        expect(screen.getByText(T.saveFailed)).toBeInTheDocument();
+        await tick(10);
+        expect(load).toHaveBeenCalledTimes(2);
+        expect(field(T.pickupRange.start)).toHaveTextContent("300");
+        expect(
+          screen.getByText(T.pickupRange.pending({ start: 300, end: 399 })),
+        ).toBeInTheDocument();
+        expect(saveButton()).toBeDisabled(); // 서버 값과 같아져 다시 누를 것이 없다
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([
+      ["서버에 저장되지 않았으면(다시 읽은 서버 값 900 ~ 999)", false],
+      ["다시 읽기도 실패하면(마지막 저장값 900 ~ 999)", true],
+    ])(
+      "번호대 저장이 시간 초과로 끝나고 %s 넣던 300 ~ 399는 남고 [저장]이 다시 눌린다 (사용자 결정 A-2)",
+      async (_, failReload) => {
+        vi.useFakeTimers();
+        try {
+          let reloadFails = false;
+          const api = timeoutApi(() => reloadFails, false);
+          const load = vi.spyOn(api, "load");
+          render(<OrderSettingsScreen onSavingChange={() => {}} api={api} />);
+          await tick(0);
+          reloadFails = failReload;
+          typeRange(T.pickupRange.start, "300");
+          typeRange(T.pickupRange.end, "399");
+          fireEvent.click(saveButton());
+          await tick(REQUEST_TIMEOUT_MS);
+          expect(screen.getByText(T.saveFailed)).toBeInTheDocument();
+          // 다시 읽는 동안에는 칸이 막혀 있다.
+          expect(field(T.pickupRange.start)).toBeDisabled();
+          await tick(10);
+          expect(load).toHaveBeenCalledTimes(2);
+          expect(field(T.pickupRange.start)).toHaveTextContent("300");
+          expect(field(T.pickupRange.end)).toHaveTextContent("399");
+          // 저장된 값은 900 ~ 999 그대로라 「내일 0시부터」 안내가 없다.
+          expect(screen.queryByText(/로 바뀝니다/)).toBeNull();
+          expect(field(T.pickupRange.start)).toBeEnabled();
+          expect(saveButton()).toBeEnabled();
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    it("분 값 저장이 시간 초과여도 넣는 중인 번호대는 남는다", async () => {
+      vi.useFakeTimers();
+      try {
+        const api = timeoutApi(() => false, false);
+        render(<OrderSettingsScreen onSavingChange={() => {}} api={api} />);
+        await tick(0);
+        typeRange(T.pickupRange.start, "300");
+        fireEvent.click(radio(T.autoCancel.label, 30));
+        await tick(REQUEST_TIMEOUT_MS);
+        await tick(10);
+        expect(radio(T.autoCancel.label, 15)).toBeChecked();
+        expect(field(T.pickupRange.start)).toHaveTextContent("300");
+        expect(saveButton()).toBeEnabled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("다시 읽기도 실패하면 이전 값으로 되돌린다", async () => {
       vi.useFakeTimers();
       try {
@@ -257,5 +365,185 @@ describe("주문설정 화면", () => {
     fireEvent.click(screen.getByRole("button", { name: T.retry }));
     expect(await screen.findByText(T.title)).toBeInTheDocument();
     expect(radio(T.autoCancel.label, 15)).toBeChecked();
+  });
+
+  describe("픽업번호 번호대 (스펙 14장)", () => {
+    async function mount(api = createMockOrderSettingsApi({ delayMs: 0 })) {
+      render(<OrderSettingsScreen onSavingChange={() => {}} api={api} />);
+      await screen.findByText(T.title);
+      return api;
+    }
+
+    it("기본 900 ~ 999와 설명을 보이고, 바꾸기 전에는 [저장]이 막혀 있다", async () => {
+      await mount();
+      expect(field(T.pickupRange.start)).toHaveTextContent("900");
+      expect(field(T.pickupRange.end)).toHaveTextContent("999");
+      expect(screen.getByText(T.pickupRange.note)).toBeInTheDocument();
+      expect(saveButton()).toBeDisabled();
+      expect(screen.queryByText(/로 바뀝니다/)).toBeNull();
+    });
+
+    it.each([
+      ["0", "999", T.pickupRange.errors["out-of-range"]],
+      ["999", "999", T.pickupRange.errors["start-not-less"]],
+      ["300", "398", T.pickupRange.errors["too-few"]],
+    ])(
+      "%s ~ %s는 막고 칸 아래에 안내를 보인다",
+      async (start, end, message) => {
+        await mount();
+        typeRange(T.pickupRange.end, end);
+        typeRange(T.pickupRange.start, start);
+        expect(screen.getByText(message)).toBeInTheDocument();
+        expect(saveButton()).toBeDisabled();
+      },
+    );
+
+    it("규칙에 맞게 바꾸면 [저장]이 눌리고, 원래 값으로 돌리면 다시 막힌다", async () => {
+      await mount();
+      typeRange(T.pickupRange.start, "100");
+      expect(saveButton()).toBeEnabled();
+      typeRange(T.pickupRange.start, "900");
+      expect(saveButton()).toBeDisabled();
+    });
+
+    it("저장하면 토스트와 「내일 0시부터」 안내를 보이고, 저장이 끝나기 전에는 칸과 [저장]을 막는다", async () => {
+      const api = await mount(createMockOrderSettingsApi({ delayMs: 50 }));
+      const save = vi.spyOn(api, "save");
+      typeRange(T.pickupRange.start, "300");
+      typeRange(T.pickupRange.end, "399");
+      fireEvent.click(saveButton());
+      expect(field(T.pickupRange.start)).toBeDisabled();
+      expect(saveButton()).toBeDisabled();
+      await screen.findByText(T.saved);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(save).toHaveBeenLastCalledWith(
+        expect.objectContaining({ pickupRange: { start: 300, end: 399 } }),
+      );
+      expect(
+        screen.getByText(T.pickupRange.pending({ start: 300, end: 399 })),
+      ).toBeInTheDocument();
+      expect(saveButton()).toBeDisabled();
+    });
+
+    it("300 ~ 399 저장 뒤 900 ~ 999로 되돌려 저장하면 「내일 0시부터」 안내가 사라진다", async () => {
+      const save = vi.spyOn(logMessages, "orderSettingsPickupRangeSaved");
+      await mount();
+      typeRange(T.pickupRange.start, "300");
+      typeRange(T.pickupRange.end, "399");
+      fireEvent.click(saveButton());
+      await screen.findByText(T.pickupRange.pending({ start: 300, end: 399 }));
+      expect(save).toHaveBeenLastCalledWith({ start: 300, end: 399 });
+      typeRange(T.pickupRange.start, "900");
+      typeRange(T.pickupRange.end, "999");
+      fireEvent.click(saveButton());
+      await waitFor(() => expect(screen.queryByText(/로 바뀝니다/)).toBeNull());
+      expect(save).toHaveBeenLastCalledWith({ start: 900, end: 999 });
+      save.mockRestore();
+    });
+
+    it("분 값 저장이 실패해도 넣는 중인 번호대는 지우지 않는다", async () => {
+      await mount(
+        createMockOrderSettingsApi({
+          delayMs: 0,
+          shouldFail: (kind) => kind === "save",
+        }),
+      );
+      typeRange(T.pickupRange.start, "300");
+      fireEvent.click(radio(T.autoCancel.label, 30));
+      await screen.findByText(T.saveFailed);
+      expect(radio(T.autoCancel.label, 15)).toBeChecked();
+      expect(field(T.pickupRange.start)).toHaveTextContent("300");
+      expect(saveButton()).toBeEnabled();
+    });
+
+    it("저장에 실패하면 안내를 띄우고, 넣던 300 ~ 399는 남겨 [저장]을 다시 누를 수 있다 (사용자 결정 A-2)", async () => {
+      await mount(
+        createMockOrderSettingsApi({
+          delayMs: 0,
+          shouldFail: (kind) => kind === "save",
+        }),
+      );
+      typeRange(T.pickupRange.start, "300");
+      typeRange(T.pickupRange.end, "399");
+      fireEvent.click(saveButton());
+      await screen.findByText(T.saveFailed);
+      expect(field(T.pickupRange.start)).toHaveTextContent("300");
+      expect(field(T.pickupRange.end)).toHaveTextContent("399");
+      expect(screen.queryByText(/로 바뀝니다/)).toBeNull();
+      expect(saveButton()).toBeEnabled();
+    });
+
+    it("키패드: 지금 값을 보이고, 첫 숫자는 새로 쓰며, 4자리까지, [지우기]는 한 자리씩, 비면 [확인]을 막는다", async () => {
+      await mount();
+      fireEvent.click(field(T.pickupRange.start));
+      const pad = screen.getByRole("dialog", { name: T.pickupRange.start });
+      const display = within(pad).getByRole("status");
+      const press = (name: string) =>
+        fireEvent.click(within(pad).getByRole("button", { name }));
+      expect(display).toHaveTextContent("900");
+      for (const d of "12345") press(d);
+      expect(display).toHaveTextContent("1234");
+      press(K.clear);
+      expect(display).toHaveTextContent("123");
+      for (let i = 0; i < 3; i += 1) press(K.clear);
+      expect(
+        within(pad).getByRole("button", { name: K.confirm }),
+      ).toBeDisabled();
+      press("5");
+      press("0");
+      press(K.confirm);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(field(T.pickupRange.start)).toHaveTextContent("50");
+
+      // 0 다음 숫자는 0을 덮어쓴다 (앞자리 0 없음).
+      fireEvent.click(field(T.pickupRange.end));
+      const pad2 = screen.getByRole("dialog", { name: T.pickupRange.end });
+      for (let i = 0; i < 3; i += 1) {
+        fireEvent.click(within(pad2).getByRole("button", { name: K.clear }));
+      }
+      fireEvent.click(within(pad2).getByRole("button", { name: "0" }));
+      fireEvent.click(within(pad2).getByRole("button", { name: "5" }));
+      expect(within(pad2).getByRole("status").textContent).toBe("5");
+    });
+
+    it.each([
+      ["빈 칸", "지우기x3", "99"],
+      ["첫 입력(지금 값 999를 덮어씀)", "", "99"],
+      ["한 자리 뒤", "3", "399"],
+      ["세 자리 뒤 (4자리를 넘는 자리는 버림)", "123", "1239"],
+      ["네 자리 뒤", "1234", "1234"],
+    ])("키패드 [99]: %s", async (_, before, expected) => {
+      await mount();
+      fireEvent.click(field(T.pickupRange.end));
+      const pad = screen.getByRole("dialog", { name: T.pickupRange.end });
+      const press = (name: string) =>
+        fireEvent.click(within(pad).getByRole("button", { name }));
+      if (before === "지우기x3") for (let i = 0; i < 3; i += 1) press(K.clear);
+      else for (const d of before) press(d);
+      press("99");
+      expect(within(pad).getByRole("status").textContent).toBe(expected);
+    });
+
+    it("키패드 [취소] · 바깥 누르기는 값을 바꾸지 않고 닫는다", async () => {
+      await mount();
+      fireEvent.click(field(T.pickupRange.start));
+      let pad = screen.getByRole("dialog", { name: T.pickupRange.start });
+      fireEvent.click(within(pad).getByRole("button", { name: "3" }));
+      fireEvent.click(within(pad).getByRole("button", { name: K.cancel }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(field(T.pickupRange.start)).toHaveTextContent("900");
+
+      fireEvent.click(field(T.pickupRange.start));
+      pad = screen.getByRole("dialog", { name: T.pickupRange.start });
+      fireEvent.click(within(pad).getByRole("button", { name: "3" }));
+      const backdrop = pad.parentElement;
+      if (!backdrop) throw new Error("배경 없음");
+      fireEvent.click(pad); // 팝업 안을 누르면 닫히지 않는다
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      fireEvent.click(backdrop);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(field(T.pickupRange.start)).toHaveTextContent("900");
+      expect(saveButton()).toBeDisabled();
+    });
   });
 });

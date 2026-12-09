@@ -3,7 +3,7 @@
 import { startOfDay } from "../date-days";
 import { ACTION_TRANSITIONS } from "../orders/orders-state";
 import type { OrderEvent } from "./order-feed";
-import { createMockOrderSettingsApi } from "./order-settings";
+import { createMockOrderSettingsApi, type PickupRange } from "./order-settings";
 import {
   createMockOrderHistoryApi,
   toHistoryOrder,
@@ -56,7 +56,7 @@ export interface Order {
   orderId: string;
   /** 16자리: YYMMDD + 점포코드 숫자 6자리 + 그날 일련번호 4자리 (Q28). */
   orderNumber: string;
-  /** 점포별 매일 1부터 (Q25). */
+  /** 서버가 점포의 픽업번호 번호대 안에서 매긴다. 끝 다음은 시작, 0시에 시작 번호부터(잠정, 스펙 14.1 A) (SPEC-settings-order 14장, Q25를 바꿈). */
   pickupNumber: number;
   status: OrderStatus;
   /** 마지막 변경 시각(ms). 순서가 바뀐 이벤트를 거르는 기준이다. */
@@ -136,6 +136,8 @@ export interface OrderApi {
 export interface MockOrderBackendOptions {
   /** 응답까지 걸리는 시간. 0이면 타이머 없이 바로 응답한다 (테스트). 기본 300ms. */
   delayMs?: number;
+  /** 처음 픽업번호 번호대. 기본 900 ~ 999 (테스트가 #1부터 보려고 바꾼다). */
+  pickupRange?: PickupRange;
 }
 
 /**
@@ -145,7 +147,7 @@ export interface MockOrderBackendOptions {
  * - 끊긴 동안 생긴 주문은 서버가 보관한다 (Q53).
  */
 export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
-  const { delayMs = 300 } = options;
+  const { delayMs = 300, pickupRange } = options;
   const orders = new Map<string, Order>();
   const results = new Map<string, StatusChangeResult>();
   // 주문내역 상세가 보이는 취소 시각 · 누가 · 사유 (주문내역 SPEC 3장).
@@ -161,8 +163,10 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
   let accepting = false;
   let acceptingBeforeDisconnect = false;
   let orderSeq = 0;
-  // 전체 삭제 뒤 픽업번호만 처음부터 다시 센다. orderId는 계속 올려, 화면 쪽에 orderId로 남은 상태(시간 초과 접수 키 등)가 같은 orderId의 새 주문에 붙지 않게 한다.
-  let pickupBase = 0;
+  // 그날 마지막으로 매긴 픽업번호. null이면 다음 번호는 오늘 번호대의 시작 번호다(0시가 지났거나 전체 삭제 뒤).
+  // 전체 삭제 때 orderId는 계속 올려, 화면 쪽에 orderId로 남은 상태(시간 초과 접수 키 등)가 같은 orderId의 새 주문에 붙지 않게 한다.
+  let lastPickup: number | null = null;
+  let pickupDay = startOfDay(Date.now());
   let eventSeq = 0;
   let lastTimestamp = 0;
   let lastCreated: Order | null = null;
@@ -170,6 +174,7 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
   const orderSettingsApi = createMockOrderSettingsApi({
     delayMs,
     shouldFail: () => !connected,
+    pickupRange,
   });
 
   const wait = () =>
@@ -190,6 +195,21 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
   }
   const nextEventId = () => `mock-event-${++eventSeq}`;
 
+  // 가정: 서버는 오늘 번호대 안에서 차례로 매긴다. 취소돼도 그 번호를 되채우지 않고 앞으로만 간다. 끝 다음은 시작이라 한 바퀴 돌면 같은 번호가 다시 나온다 (스펙 14장).
+  function nextPickupNumber(at: number): number {
+    const range = orderSettingsApi.current().activePickupRange;
+    const today = startOfDay(at);
+    if (today !== pickupDay) {
+      pickupDay = today;
+      lastPickup = null; // 0시 초기화 (잠정, 스펙 14.1 A)
+    }
+    lastPickup =
+      lastPickup === null || lastPickup < range.start || lastPickup >= range.end
+        ? range.start
+        : lastPickup + 1;
+    return lastPickup;
+  }
+
   // 개발용 화면 확인을 위해 값이 고르게 돌고, 세 번에 한 번은 긴 메뉴 · 옵션 · 요청사항을 넣는다.
   function newOrder(): Order {
     orderSeq += 1;
@@ -198,7 +218,7 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
     const order: Order = {
       orderId: `mock-order-${orderSeq}`,
       orderNumber: `261118000001${String(orderSeq).padStart(4, "0")}`,
-      pickupNumber: orderSeq - pickupBase,
+      pickupNumber: nextPickupNumber(at),
       status: "pending",
       updatedAt: at,
       paidAt: at,
@@ -471,7 +491,7 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
       isAccepting: () => accepting,
       /**
        * 개발용: 서버의 주문을 전부 지운다(오늘 픽업완료 · 취소 포함). 처음 상태에서 다시 시험하려는 용도다.
-       * 픽업번호는 처음(#1)부터 다시 센다. 멱등 결과와 「같은 주문 다시 보내기」 대상도 비우고, 주문받기 상태는 그대로 둔다.
+       * 픽업번호는 오늘 번호대의 시작 번호부터 다시 센다. 멱등 결과와 「같은 주문 다시 보내기」 대상도 비우고, 주문받기 상태는 그대로 둔다.
        */
       deleteAllOrders() {
         orders.clear();
@@ -480,7 +500,7 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
         remakes.clear();
         remakeResults.clear();
         lastCreated = null;
-        pickupBase = orderSeq;
+        lastPickup = null;
         emit({ eventId: nextEventId(), type: "orders-cleared" });
       },
     },

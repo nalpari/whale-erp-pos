@@ -11,6 +11,7 @@ describe("모의 서버", () => {
     const backend = createMockOrderBackend({ delayMs: 0 });
     backend.dev.addOrders(1);
     await backend.orderSettingsApi.save({
+      ...backend.orderSettingsApi.current(),
       autoCancelMinutes: 5,
       arrivalMinMinutes: 5,
     });
@@ -326,7 +327,92 @@ describe("모의 서버", () => {
     expect(events[events.length - 1]).toBe("orders-cleared");
     backend.dev.addOrders(1);
     const [fresh] = await backend.api.fetchOrders();
-    expect(fresh.pickupNumber).toBe(1);
+    expect(fresh.pickupNumber).toBe(900); // 지우면 지금 번호대의 시작 번호부터 다시 센다
     expect(fresh.orderId).not.toBe("mock-order-1"); // 지우기 전 orderId는 다시 쓰지 않는다
+  });
+
+  describe("픽업번호 번호대 (SPEC-settings-order 14장)", () => {
+    const numbers = async (
+      backend: ReturnType<typeof createMockOrderBackend>,
+    ) => (await backend.api.fetchOrders()).map((o) => o.pickupNumber);
+
+    it("번호대 안에서 매기고, 끝 다음은 시작 번호, 취소된 번호를 채워 쓰지 않고 차례대로 간다", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(2026, 11, 9, 10, 0));
+        const backend = createMockOrderBackend({ delayMs: 0 });
+        backend.dev.addOrders(2);
+        expect(await numbers(backend)).toEqual([900, 901]);
+        backend.dev.customerCancelsOldestPending();
+        backend.dev.addOrders(99);
+        const all = await numbers(backend);
+        expect(all[0]).toBe(901);
+        expect(all[all.length - 2]).toBe(999);
+        expect(all[all.length - 1]).toBe(900); // 999 다음은 다시 900 (취소된 900을 건너뛰지 않고 돌아온 것)
+        expect(all).toHaveLength(100);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("바꾼 번호대는 다음 날 0시부터 쓰고, 0시가 지나면 시작 번호부터 다시 센다 (잠정)", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(2026, 11, 9, 23, 58));
+        const backend = createMockOrderBackend({ delayMs: 0 });
+        backend.dev.addOrders(2);
+        await backend.orderSettingsApi.save({
+          ...backend.orderSettingsApi.current(),
+          pickupRange: { start: 300, end: 399 },
+        });
+        backend.dev.addOrders(1);
+        expect(await numbers(backend)).toEqual([900, 901, 902]);
+
+        vi.setSystemTime(new Date(2026, 11, 10, 0, 0));
+        backend.dev.addOrders(2);
+        expect((await numbers(backend)).slice(3)).toEqual([300, 301]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("0시 직전에 몰려 주문 시각이 시계보다 먼저 날을 넘겨도, 번호는 오늘 번호대 밖으로 나가지 않는다", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(2026, 11, 9, 12, 0));
+        const backend = createMockOrderBackend({
+          delayMs: 0,
+          pickupRange: { start: 100, end: 199 },
+        });
+        await backend.orderSettingsApi.save({
+          ...backend.orderSettingsApi.current(),
+          pickupRange: { start: 900, end: 999 },
+        });
+        // 시계는 23:59:59.999에 멈춰 있고, 두 번째 주문 시각은 1ms 밀려 다음 날 0시가 된다.
+        vi.setSystemTime(new Date(2026, 11, 9, 23, 59, 59, 999));
+        backend.dev.addOrders(2);
+        expect(await numbers(backend)).toEqual([100, 100]);
+        // 시계도 0시를 넘기면 서버 번호대가 900 ~ 999로 바뀐다. 이어 세던 100 다음(101)이 아니라 시작 번호다.
+        vi.setSystemTime(new Date(2026, 11, 10, 0, 0, 1));
+        backend.dev.addOrders(1);
+        expect((await numbers(backend))[2]).toBe(900);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("번호대를 바꾸지 않아도 0시가 지나면 시작 번호부터 다시 센다", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(2026, 11, 9, 23, 59));
+        const backend = createMockOrderBackend({ delayMs: 0 });
+        backend.dev.addOrders(3);
+        vi.setSystemTime(new Date(2026, 11, 10, 0, 1));
+        backend.dev.addOrders(1);
+        expect((await numbers(backend))[3]).toBe(900);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });
