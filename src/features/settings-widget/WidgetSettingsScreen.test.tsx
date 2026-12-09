@@ -118,6 +118,65 @@ describe("위젯설정 화면", () => {
     expect(sound.playWarning).toHaveBeenCalledTimes(1);
   });
 
+  it("위젯 표시: 기본 켜짐, [끄기]하면 저장 · 토스트, 상태 · 위치 · 미리보기는 막히고 알림음은 쓴다 (T24)", () => {
+    const { sound, unmount, ui } = setup();
+    expect(screen.getByText("위젯 표시")).toBeInTheDocument();
+    expect(
+      screen.getByText("끄면 바탕화면 위젯이 뜨지 않고 알림음만 울립니다."),
+    ).toBeInTheDocument();
+    const on = screen.getByRole("button", { name: "켜기" });
+    const off = screen.getByRole("button", { name: "끄기" });
+    expect(on).toHaveAttribute("aria-pressed", "true");
+    expect(off).toHaveClass("min-h-11");
+
+    fireEvent.click(off);
+    expect(off).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("저장되었습니다")).toBeInTheDocument();
+    expect(
+      JSON.parse(localStorage.getItem("widgetSettings") ?? "{}"),
+    ).toMatchObject({ enabled: false });
+    expect(screen.getByRole("checkbox", { name: "제조중" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "제조완료" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "좌상단" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "다음 예시" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "이전 예시" })).toBeDisabled();
+
+    const slider = screen.getByRole("slider");
+    expect(slider).toBeEnabled();
+    fireEvent.change(slider, { target: { value: "70" } });
+    expect(sound.setVolume).toHaveBeenLastCalledWith(70);
+    fireEvent.click(screen.getByRole("button", { name: "새 주문 미리듣기" }));
+    fireEvent.click(screen.getByRole("button", { name: "경고 미리듣기" }));
+    expect(sound.playNewOrder).toHaveBeenCalledTimes(1);
+    expect(sound.playWarning).toHaveBeenCalledTimes(1);
+
+    unmount();
+    render(ui);
+    expect(screen.getByRole("button", { name: "끄기" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "켜기" }));
+    expect(screen.getByRole("checkbox", { name: "제조중" })).toBeEnabled();
+  });
+
+  it("위젯 표시: 지금 값과 같은 버튼을 다시 누르면 저장 · 토스트가 없다 (T24 ② 리뷰)", () => {
+    setup();
+    const group = screen.getByRole("group", { name: "위젯 표시" });
+    fireEvent.click(within(group).getByRole("button", { name: "켜기" }));
+    expect(screen.queryByText("저장되었습니다")).not.toBeInTheDocument();
+    expect(localStorage.getItem("widgetSettings")).toBeNull();
+
+    const saved = vi.spyOn(Storage.prototype, "setItem");
+    fireEvent.click(within(group).getByRole("button", { name: "끄기" }));
+    expect(saved).toHaveBeenCalledTimes(1);
+    const toast = screen.getByText("저장되었습니다");
+    fireEvent.click(within(group).getByRole("button", { name: "끄기" }));
+    expect(saved).toHaveBeenCalledTimes(1);
+    // 새 토스트를 그리지 않았다 (새로 그리면 key가 바뀌어 다른 요소가 된다)
+    expect(screen.getByText("저장되었습니다")).toBe(toast);
+  });
+
   it("저장소가 막혀 있으면 저장 실패 문구를 보이고 토스트는 없다", () => {
     setup();
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {

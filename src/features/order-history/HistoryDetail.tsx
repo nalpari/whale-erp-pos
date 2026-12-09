@@ -213,7 +213,8 @@ export function HistoryDetail({
       {view && (
         <h2 className="text-2xl font-bold">
           #{view.pickupNumber}{" "}
-          <span className={`ml-2 ${STATUS_VIEW[view.status].color}`}>
+          {/* 처리 버튼(파랑)과 색이 겹치지 않게 상세 머리는 모든 상태를 같은 회색 꼬리표로 둔다 (T24 사용자 결정). 목록 행은 상태 색 그대로. */}
+          <span className="ml-2 inline-block rounded-lg bg-gray-100 px-3 py-0.5 text-gray-700">
             {STATUS_VIEW[view.status].label}
           </span>
         </h2>

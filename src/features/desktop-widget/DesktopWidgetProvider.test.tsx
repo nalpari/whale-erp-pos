@@ -10,6 +10,7 @@ import {
   createFakePrinterApi,
   createMemoryPrinterSettingsStore,
 } from "../../shared/printer/printer-api";
+import { AUTO_OFF_BANNER } from "../../shared/orders/order-texts";
 import { createMemoryTokenStore } from "../../shared/session/token-store";
 import {
   ALERT_REPEAT_MS,
@@ -26,6 +27,14 @@ import type { WidgetCommand, WidgetView } from "./widget-protocol";
 
 // 픽업번호를 #1부터 보던 기존 테스트라, 모의 서버 번호대를 1부터 둔다 (기본 900 ~ 999, SPEC-settings-order 14장).
 const ONE_BASED = { start: 1, end: 9999 };
+
+const DISABLED_SETTINGS = {
+  enabled: false,
+  showPreparing: true,
+  showReady: true,
+  position: "bottom-right",
+  volume: 40,
+};
 
 const STORE: Session = {
   accountType: "store",
@@ -545,6 +554,133 @@ describe("환경설정 반영 (T10)", () => {
 
     expect(t.view().cards.map((c) => c.status)).toEqual(["pending"]);
     expect(t.view().position).toBe("top-left");
+  });
+
+  it("위젯 표시를 끄면 새 주문 · 30초 반복에도 위젯이 안 뜨고 알림음은 울리며, 켜면 다시 뜬다 (T24)", async () => {
+    localStorage.setItem(
+      "widgetSettings",
+      JSON.stringify({
+        enabled: false,
+        showPreparing: true,
+        showReady: true,
+        position: "bottom-right",
+        volume: 40,
+      }),
+    );
+    const t = setup(false);
+    await flush();
+    act(() => t.backend.dev.addOrders(1));
+    await flush();
+    expect(t.sound.playNewOrder).toHaveBeenCalledTimes(1);
+    expect(t.view().visible).toBe(false);
+    await advance(ALERT_REPEAT_MS);
+    expect(t.sound.playNewOrder).toHaveBeenCalledTimes(2);
+    expect(t.view().visible).toBe(false);
+    // 본 창의 접수대기 카드는 그대로다
+    expect(screen.getByLabelText("픽업번호 1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "환경설정" }));
+    fireEvent.click(screen.getByRole("button", { name: "켜기" }));
+    await flush();
+    expect(t.view().visible).toBe(false); // 켠 순간 바로 뜨지는 않는다
+    await advance(ALERT_REPEAT_MS);
+    expect(t.view().visible).toBe(true);
+  });
+
+  it("위젯이 떠 있을 때 끄면 바로 닫히고, 30초 반복에도 다시 뜨지 않는다 (T24)", async () => {
+    const t = setup(false);
+    await flush();
+    act(() => t.backend.dev.addOrders(1));
+    await flush();
+    expect(t.view().visible).toBe(true);
+    fireEvent.click(screen.getByRole("tab", { name: "환경설정" }));
+    fireEvent.click(screen.getByRole("button", { name: "끄기" }));
+    await flush();
+    expect(t.view().visible).toBe(false);
+    await advance(ALERT_REPEAT_MS);
+    expect(t.view().visible).toBe(false);
+  });
+
+  it("꺼진 동안에는 본 창이 앞인지 묻지도 않는다 (T24 ③ 리뷰)", async () => {
+    localStorage.setItem(
+      "widgetSettings",
+      JSON.stringify({ ...DISABLED_SETTINGS }),
+    );
+    const t = setup(false);
+    await flush();
+    act(() => t.backend.dev.addOrders(1));
+    await flush();
+    await advance(ALERT_REPEAT_MS);
+    expect(t.sound.playNewOrder).toHaveBeenCalledTimes(2);
+    expect(t.host.isMainFront).not.toHaveBeenCalled();
+  });
+
+  it("[켜기] 뒤 새 주문이 오면 위젯이 뜬다 (T24 ③ 리뷰)", async () => {
+    localStorage.setItem(
+      "widgetSettings",
+      JSON.stringify({ ...DISABLED_SETTINGS }),
+    );
+    const t = setup(false);
+    await flush();
+    fireEvent.click(screen.getByRole("tab", { name: "환경설정" }));
+    fireEvent.click(screen.getByRole("button", { name: "켜기" }));
+    await flush();
+    act(() => t.backend.dev.addOrders(1));
+    await flush();
+    expect(t.view().visible).toBe(true);
+  });
+
+  it("본 창이 앞인지 묻는 사이 [끄기] → [켜기]를 하면 늦게 온 답으로 위젯을 띄우지 않는다 (T24 ④ 봇)", async () => {
+    const t = setup(false);
+    await flush();
+    let answer: (front: boolean) => void = () => {};
+    vi.mocked(t.host.isMainFront).mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => (answer = resolve)),
+    );
+    act(() => t.backend.dev.addOrders(1));
+    await flush();
+    expect(t.view().visible).toBe(false); // 아직 답을 기다린다
+    fireEvent.click(screen.getByRole("tab", { name: "환경설정" }));
+    fireEvent.click(screen.getByRole("button", { name: "끄기" }));
+    fireEvent.click(screen.getByRole("button", { name: "켜기" }));
+    await flush();
+    await act(async () => answer(false));
+    await flush();
+    expect(t.view().visible).toBe(false);
+  });
+
+  it("끌 때 위젯 창에 숨김 화면 전달이 실패하면 다시 보내 결국 숨긴다 (T24 ④ 봇)", async () => {
+    const t = setup(false);
+    await flush();
+    act(() => t.backend.dev.addOrders(1));
+    await flush();
+    expect(t.view().visible).toBe(true);
+    vi.mocked(t.host.publish).mockRejectedValueOnce(new Error("전달 실패"));
+    fireEvent.click(screen.getByRole("tab", { name: "환경설정" }));
+    fireEvent.click(screen.getByRole("button", { name: "끄기" }));
+    await flush();
+    expect(t.view().visible).toBe(true); // 첫 전달은 실패했다
+    await advance(WIDGET_RETRY_MS);
+    expect(t.view().visible).toBe(false);
+  });
+
+  it("위젯 표시를 끈 동안 자동 OFF가 일어나면 위젯은 안 뜨고 본 창 띠는 보인다 (T24 ② 리뷰)", async () => {
+    localStorage.setItem(
+      "widgetSettings",
+      JSON.stringify({
+        enabled: false,
+        showPreparing: true,
+        showReady: true,
+        position: "bottom-right",
+        volume: 40,
+      }),
+    );
+    const t = setup(false);
+    await flush();
+    act(() => t.backend.dev.triggerAutoOff());
+    await flush();
+    expect(t.view().visible).toBe(false);
+    expect(screen.getByRole("alert")).toHaveTextContent(AUTO_OFF_BANNER);
   });
 
   it("[전체 주문 삭제] 뒤에는 위젯 · 30초 반복이 빈 목록을 따른다", async () => {

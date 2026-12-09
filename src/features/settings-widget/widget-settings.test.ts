@@ -16,9 +16,10 @@ describe("위젯 설정 읽기 · 쓰기", () => {
     vi.restoreAllMocks();
   });
 
-  it("저장된 게 없으면 기본값이다 (우하단, 40, 모두 표시) — 로그는 남기지 않는다", () => {
+  it("저장된 게 없으면 기본값이다 (켜짐, 우하단, 40, 모두 표시) — 로그는 남기지 않는다", () => {
     const logged = vi.spyOn(logModule, "logInfo").mockResolvedValue();
     expect(loadWidgetSettings()).toEqual({
+      enabled: true,
       showPreparing: true,
       showReady: true,
       position: "bottom-right",
@@ -27,8 +28,37 @@ describe("위젯 설정 읽기 · 쓰기", () => {
     expect(logged).not.toHaveBeenCalled();
   });
 
+  it("위젯 표시 칸이 없는 예전 저장 값은 켜짐으로 보고, 로그는 남기지 않는다 (T24)", () => {
+    const logged = vi.spyOn(logModule, "logInfo").mockResolvedValue();
+    localStorage.setItem(
+      KEY,
+      JSON.stringify({
+        showPreparing: false,
+        showReady: true,
+        position: "top-left",
+        volume: 60,
+      }),
+    );
+    expect(loadWidgetSettings()).toMatchObject({
+      enabled: true,
+      showPreparing: false,
+    });
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("위젯 표시 값이 깨져 있으면 켜짐으로 보고 로그를 남긴다 (T24)", () => {
+    const logged = vi.spyOn(logModule, "logInfo").mockResolvedValue();
+    localStorage.setItem(
+      KEY,
+      JSON.stringify({ ...DEFAULT_WIDGET_SETTINGS, enabled: "x" }),
+    );
+    expect(loadWidgetSettings().enabled).toBe(true);
+    expect(logged).toHaveBeenCalledWith("설정 읽기 실패");
+  });
+
   it("저장한 값을 그대로 읽는다", () => {
     const next = {
+      enabled: false,
       showPreparing: false,
       showReady: true,
       position: "top-left" as const,
@@ -65,6 +95,7 @@ describe("위젯 설정 읽기 · 쓰기", () => {
       JSON.stringify({ showPreparing: true, position: "top-left", volume: 60 }),
     );
     expect(loadWidgetSettings()).toEqual({
+      enabled: true,
       showPreparing: true,
       showReady: true,
       position: "top-left",
