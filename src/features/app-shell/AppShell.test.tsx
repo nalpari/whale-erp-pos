@@ -58,6 +58,7 @@ function fakeOrders(pendingOrderCount: number): OrdersContextValue {
     pickedUpAt: () => undefined,
     onNewOrder: () => () => {},
     onAccepted: () => () => {},
+    onFirstLoaded: () => () => {},
   };
 }
 

@@ -73,6 +73,8 @@ export interface OrderSyncDeps {
   applyServerAccepting(accepting: boolean, autoOff: boolean): void;
   onNewOrder(order: Order): void;
   onAccepted(order: Order): void;
+  /** 처음 주문 조회가 성공해 목록이 채워진 직후 한 번 (로그인 · 재시작 때 위젯을 펼칠지 정하는 데 쓴다, T25). */
+  onFirstLoaded?(): void;
 }
 
 export interface OrderSync {
@@ -315,7 +317,9 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
         dayStart: startOfToday(),
       }),
     );
+    const first = !firstLoadDone;
     firstLoadDone = true;
+    if (first) deps.onFirstLoaded?.();
   }
 
   /**

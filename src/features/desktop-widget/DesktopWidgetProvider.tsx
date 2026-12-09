@@ -1,7 +1,7 @@
 // 본 창 쪽 위젯 연결 (T06 스펙 3.2 · 3.4 · 4장). 주문 목록은 이 창 하나가 가지고, 위젯 창에는 그릴 화면만 보낸다.
-// - 새 주문 · 30초 반복: 알림음을 내고, 위젯 표시가 켜져 있고 본 창이 앞이 아니면 위젯을 띄운다.
+// - 위젯은 로그인해 있고 위젯 표시가 켜진 동안 늘 떠 있다(T25). 새 주문 · 30초 반복은 알림음을 내고, 접힌 위젯을 펼치게 알림 번호를 올린다.
 // - 위젯에서 온 동작을 changeStatus · 요약 팝업 · 취소 팝업으로 잇는다.
-// 로그인한 동안에만 동작하고, 로그아웃하면 위젯을 숨긴다. 본 창이 없어지면 위젯 창은 Rust(lib.rs)가 닫는다.
+// 로그인한 동안에만 동작하고, 로그아웃하거나 위젯 표시를 끄면 위젯을 숨긴다. 본 창이 없어지면 위젯 창은 Rust(lib.rs)가 닫는다.
 import {
   useCallback,
   useEffect,
@@ -44,7 +44,8 @@ interface Props {
 
 export function DesktopWidgetProvider({ host, children }: Props) {
   const { state: shell, actions } = useAppShell();
-  const { orders, sound, inFlight, changeStatus, onNewOrder } = useOrders();
+  const { orders, sound, inFlight, changeStatus, onNewOrder, onFirstLoaded } =
+    useOrders();
   // 주문서 출력에 실패한 주문은 카드에 「미출력」 꼬리표를 붙인다 (T12).
   const unprinted = usePrintForms()?.unprinted;
   const active = shell.session !== null;
@@ -55,11 +56,11 @@ export function DesktopWidgetProvider({ host, children }: Props) {
   // 위젯 표시를 끄면 어떤 경우에도 위젯을 띄우지 않는다. 알림음 · 본 창 띠는 그대로다 (T24).
   const enabled = settings.enabled;
 
-  // 위젯을 띄운 상태 (본 창이 앞이 아닐 때 새 주문 · 30초 반복 · 서버 자동 OFF가 켠다). 머리 [×] · 카드 0장이면 꺼진다.
-  const [shown, setShown] = useState(false);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   // 새 주문이 올 때마다 올라가는 번호. 30초 반복을 그때부터 다시 세어, 반복 직전에 온 새 주문이 1초 뒤 또 울리지 않게 한다.
   const [newOrderTick, setNewOrderTick] = useState(0);
+  // 알림(새 주문 · 30초 반복 · 자동 OFF)마다 올라간다. 접힌 위젯은 이 번호가 바뀌면 펼쳐진다 (T25).
+  const [alertSeq, setAlertSeq] = useState(0);
   // 「완료 취소」 카드가 떠 있는 주문 → 마감 시각.
   const [lingering, setLingering] = useState<ReadonlyMap<string, number>>(
     new Map(),
@@ -108,27 +109,13 @@ export function DesktopWidgetProvider({ host, children }: Props) {
     return () => all.forEach(clearTimeout);
   }, []);
 
-  // 위젯 표시를 끌 때마다 올린다. 끄기 전에 시작한 reveal이 늦게 끝나도 위젯을 띄우지 않게 한다.
-  const revealGen = useRef(0);
-  useEffect(() => {
-    if (!enabled) revealGen.current += 1;
-  }, [enabled]);
-
-  /** 위젯 표시가 켜져 있고 본 창이 앞이 아니면 위젯을 띄운다. restorePending이면 닫아 둔 접수대기 카드도 다시 띄운다 (3.2). */
-  const reveal = useCallback(async (restorePending: boolean) => {
+  /**
+   * 알림(새 주문 · 30초 반복 · 자동 OFF)이 울릴 때 불린다. 위젯은 로그인해 있는 동안 늘 떠 있으므로(T25) 띄우는 일은 없고,
+   * 알림 번호를 올려 접힌 막대를 펼치게 한다. restorePending이면 닫아 둔 접수대기 카드도 다시 띄운다 (3.2).
+   */
+  const signalAlert = useCallback((restorePending: boolean) => {
     if (!latest.current.enabled) return;
-    const gen = revealGen.current;
-    let front: boolean;
-    try {
-      front = await latest.current.host.isMainFront();
-    } catch {
-      // 앞인지 모르면 놓치지 않는 쪽(띄움)으로 본다. 계속 실패하면(권한 누락 등) 이유를 알 수 있게 남긴다.
-      void logInfo(logMessages.widgetFailed("present"));
-      front = false;
-    }
-    // 답을 기다리는 사이 위젯 표시를 껐다면(다시 켰더라도) 이 요청은 무효다 (T24 ④ 봇).
-    if (front || gen !== revealGen.current) return;
-    setShown(true);
+    setAlertSeq((n) => n + 1);
     if (restorePending) {
       setDismissed((prev) => {
         const next = new Set(prev);
@@ -151,36 +138,43 @@ export function DesktopWidgetProvider({ host, children }: Props) {
         scheduled = false;
         latest.current.sound.playNewOrder();
         setNewOrderTick((n) => n + 1);
-        void reveal(false);
+        signalAlert(false);
       });
     });
     return off;
-  }, [active, onNewOrder, reveal]);
+  }, [active, onNewOrder, signalAlert]);
 
-  // 접수대기가 하나라도 있으면 30초마다 소리 + (위젯 표시가 켜져 있고 본 창이 앞이 아니면) 위젯 다시 띄움. 모두 처리하면 멈춘다 (2장).
+  // 접수대기가 하나라도 있으면 30초마다 소리 + 닫은 접수대기 카드 복원 + 접힌 위젯 펼침. 모두 처리하면 멈춘다 (2장).
   const hasPending = hasPendingOrder(orders);
   useEffect(() => {
     if (!active || !hasPending) return;
     const timer = setInterval(() => {
       latest.current.sound.playNewOrder();
-      void reveal(true);
+      signalAlert(true);
     }, ALERT_REPEAT_MS);
     return () => clearInterval(timer);
-  }, [active, hasPending, newOrderTick, reveal]);
+  }, [active, hasPending, newOrderTick, signalAlert]);
 
   // 로그아웃하면 연결 실패 표시도 지운다. 다시 로그인해 첫 시도에 성공하면 복구 신호가 없어 표시가 남기 때문이다.
   if (!active && linkFailed) setLinkFailed(false);
 
-  // 서버 자동 OFF: 알림음은 T03이 이미 낸다. 위젯은 새 주문과 같은 조건으로 띄운다 (Q54).
+  // 서버 자동 OFF: 알림음은 T03이 이미 낸다. 위젯은 새 주문과 같이 접힌 막대를 펼친다 (Q54).
   const autoOffBanner = active && shell.autoOffBanner;
   useEffect(() => {
-    if (autoOffBanner) void reveal(false);
-  }, [autoOffBanner, reveal]);
+    if (autoOffBanner) signalAlert(false);
+  }, [autoOffBanner, signalAlert]);
+
+  // 로그인 · 재시작 뒤 첫 주문 조회가 끝났을 때 카드(「완료 취소」 제외)가 있으면 접힌 막대를 펼친다. 0장이면 막대 그대로다 (T25).
+  const [firstLoadSeq, setFirstLoadSeq] = useState(0);
+  useEffect(
+    () =>
+      active ? onFirstLoaded(() => setFirstLoadSeq((n) => n + 1)) : undefined,
+    [active, onFirstLoaded],
+  );
 
   const full = useMemo(
     () =>
       buildWidgetView(orders, {
-        shown: true,
         dismissed,
         lingering,
         autoOffCard,
@@ -200,13 +194,29 @@ export function DesktopWidgetProvider({ host, children }: Props) {
       unprinted,
     ],
   );
-  // 로그아웃하거나 위젯 표시를 끄면 위젯이 바로 닫힌다 (3.1, T24). 카드가 0장이 되면 "띄운 상태"도 끈다 (3.2): 안 그러면 나중에 카드가 생길 때
-  // 본 창이 앞인데도 위젯이 떠 버린다. 렌더 중에 고쳐 두면 효과를 거치지 않고 바로 반영된다.
-  if (shown && (!active || !enabled || !full.visible)) setShown(false);
+  const hasCards = full.cards.some((c) => c.status !== "picked-up");
+  const hasCardsRef = useRef(hasCards);
+  useEffect(() => {
+    hasCardsRef.current = hasCards;
+  });
+  useEffect(() => {
+    if (firstLoadSeq > 0 && hasCardsRef.current) signalAlert(false);
+  }, [firstLoadSeq, signalAlert]);
+
+  // 위젯은 로그인해 있고 위젯 표시가 켜진 동안 늘 떠 있다. 로그아웃하거나 표시를 끄면 바로 닫힌다 (3.1 · 3.2, T24 · T25).
   if (!active && cancelId) setCancelId(null);
   const view = useMemo(
-    () => (active && shown ? { ...full, linkFailed, position } : HIDDEN_VIEW),
-    [active, shown, full, linkFailed, position],
+    () =>
+      active && enabled
+        ? {
+            ...full,
+            linkFailed,
+            position,
+            alertSeq,
+            accepting: shell.accepting,
+          }
+        : HIDDEN_VIEW,
+    [active, enabled, full, linkFailed, position, alertSeq, shell.accepting],
   );
 
   const viewRef = useRef(view);
@@ -223,7 +233,9 @@ export function DesktopWidgetProvider({ host, children }: Props) {
             throw e;
           },
         ),
-      { onGiveUp: () => {} },
+      {
+        onGiveUp: () => void logInfo(logMessages.widgetGaveUp("publish")),
+      },
     );
   }, [host, view]);
 
@@ -283,7 +295,7 @@ export function DesktopWidgetProvider({ host, children }: Props) {
       orderId: string,
       action: "accept" | "complete" | "pickup" | "undo-pickup",
     ) => {
-      // [픽업완료]는 요청 전에 카드 자리를 잡아 둔다. 성공해 상태가 바뀌는 순간 카드가 0장이 돼 위젯이 깜빡 사라지는 것을 막는다.
+      // [픽업완료]는 요청 전에 카드 자리를 잡아 둔다. 성공해 상태가 바뀌는 순간 카드가 잠깐 0장이 돼 「들어온 주문이 없습니다」로 깜빡이는 것을 막는다.
       if (action === "pickup") setUndoCard(orderId);
       let result: Awaited<ReturnType<typeof changeStatus>>;
       try {
@@ -351,20 +363,16 @@ export function DesktopWidgetProvider({ host, children }: Props) {
           return;
         }
         case "open":
-        case "more":
           actions.selectTab("order-board");
           // 번호는 늘어나기만 해야 한다. 처리된 요청이 null로 지워진 뒤에도 이전 번호와 같아지면 화면이 새 요청으로 보지 않는다.
           setRequest(() => ({
             seq: ++requestSeq.current,
-            orderId: command.type === "open" ? command.orderId : undefined,
+            orderId: command.orderId,
           }));
           void bringMain();
           return;
         case "close-card":
           setDismissed((prev) => new Set(prev).add(command.orderId));
-          return;
-        case "close-all":
-          setShown(false);
           return;
         case "auto-off-open":
           void bringMain();

@@ -2,8 +2,6 @@
 import type { Order } from "../../shared/api/orders";
 import type { WidgetCardView, WidgetView } from "./widget-protocol";
 
-/** 위젯에 한 번에 보이는 카드 수 (Q31). */
-export const WIDGET_MAX_CARDS = 5;
 /** 위젯 안 실패 문구가 보이는 시간 (11장 F). */
 export const WIDGET_FAILURE_MS = 3000;
 
@@ -47,24 +45,12 @@ export function pickWidgetOrders(
   );
 }
 
-/** 최대 장수로 자르고 남은 건수를 센다 (「+ N건 더 있음」). */
-export function limitCards<T>(
-  cards: readonly T[],
-  max = WIDGET_MAX_CARDS,
-): { shown: T[]; moreCount: number } {
-  return {
-    shown: cards.slice(0, max),
-    moreCount: Math.max(0, cards.length - max),
-  };
-}
-
 export function hasPendingOrder(orders: readonly Order[]): boolean {
   return orders.some((o) => o.status === "pending");
 }
 
 export interface ViewInput extends CardInput {
-  /** 위젯을 띄운 상태인지 (본 창이 앞이 아닐 때 새 주문 · 반복 · 서버 자동 OFF가 켠다). */
-  shown: boolean;
+  /** 서버 자동 OFF 안내 카드를 보일지. */
   autoOffCard: boolean;
   inFlight: Readonly<Record<string, true>>;
   /** 주문별 실패 문구. */
@@ -73,13 +59,12 @@ export interface ViewInput extends CardInput {
   unprinted?: ReadonlySet<string>;
 }
 
-/** 본 창이 위젯에 보내는 화면. 띄운 상태(shown)이고 카드나 자동 OFF 안내가 하나라도 있을 때만 보인다 (3.2). */
+/** 본 창이 위젯에 보내는 화면. 위젯을 띄울지는 본 창(Provider)이 정하고, 카드가 0장이어도 보인다 (3.2, T25). */
 export function buildWidgetView(
   orders: readonly Order[],
   input: ViewInput,
-): WidgetView {
-  const { shown, moreCount } = limitCards(pickWidgetOrders(orders, input));
-  const cards: WidgetCardView[] = shown.map((o) => ({
+): Omit<WidgetView, "alertSeq" | "accepting"> {
+  const cards: WidgetCardView[] = pickWidgetOrders(orders, input).map((o) => ({
     orderId: o.orderId,
     pickupNumber: o.pickupNumber,
     status: o.status as WidgetCardView["status"],
@@ -93,10 +78,9 @@ export function buildWidgetView(
     undoExpiresAt: input.lingering.get(o.orderId),
   }));
   return {
-    visible: input.shown && (cards.length > 0 || input.autoOffCard),
+    visible: true,
     autoOffCard: input.autoOffCard,
     cards,
-    moreCount,
   };
 }
 
@@ -106,35 +90,8 @@ export function widgetMenu<T>(items: readonly T[]): {
   shown: T[];
   moreCount: number;
 } {
-  return limitCards(items, WIDGET_MENU_LINES);
-}
-
-/** 카드 사이 간격(px)과 「+ N건」 줄이 차지하는 높이(버튼 44 + 간격 8). 위젯 화면의 Tailwind 값과 맞춰야 한다. */
-export const WIDGET_GAP = 8;
-export const WIDGET_MORE_ROW = 52;
-
-/**
- * 화면 높이(max)에 들어가는 카드 수 (스펙 3.3 "화면 높이에 들어가는 만큼"). 못 그린 카드는 「+ N건」에 더해진다.
- * heights는 지금 그려진 카드들의 높이, boxHeight는 위젯 전체 높이, moreShown은 「+ N건」 줄이 이미 그려져 있는지.
- * 카드는 최소 1장은 보인다.
- */
-export function fitCount(
-  heights: readonly number[],
-  boxHeight: number,
-  max: number,
-  moreShown: boolean,
-): number {
-  const n = heights.length;
-  const base =
-    boxHeight -
-    heights.reduce((a, b) => a + b, 0) -
-    n * WIDGET_GAP -
-    (moreShown ? WIDGET_MORE_ROW : 0);
-  let used = base;
-  for (let k = 0; k < n; k += 1) {
-    used += heights[k] + WIDGET_GAP;
-    const needMore = moreShown || k + 1 < n;
-    if (used + (needMore ? WIDGET_MORE_ROW : 0) > max) return Math.max(1, k);
-  }
-  return n;
+  return {
+    shown: items.slice(0, WIDGET_MENU_LINES),
+    moreCount: Math.max(0, items.length - WIDGET_MENU_LINES),
+  };
 }

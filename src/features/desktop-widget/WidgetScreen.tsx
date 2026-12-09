@@ -16,14 +16,18 @@ import type {
   WidgetCommand,
   WidgetView,
 } from "./widget-protocol";
+import { WIDGET_MIN_HEIGHT } from "./widget-position";
 import { WIDGET_TEXTS } from "./widget-texts";
 
 interface Props {
   view: WidgetView;
-  /** 화면 높이 때문에 이만큼만 그린다. 못 그린 카드는 「+ N건」에 더한다. 없으면 전부. */
-  limit?: number | null;
-  /** 위젯 쪽 연결이 실패했다 (화면 받기 · 동작 보내기). 본 창이 알린 linkFailed와 같이 안내한다. */
+  /** 작은 막대로 접힌 상태 (T25). */
+  collapsed: boolean;
+  onCollapsedChange(collapsed: boolean): void;
+  /** 연결 실패 안내를 보일지 (위젯 쪽 받기 · 보내기 실패 + 본 창이 알린 linkFailed, 닫은 안내는 false). */
   linkFailed?: boolean;
+  /** 연결 실패 안내의 [닫기] (펼친 위젯 · 접힌 막대 모두). 안내만 닫는다 (WidgetApp). */
+  onCloseFailure?(): void;
   onCommand(command: WidgetCommand): void;
 }
 
@@ -193,77 +197,152 @@ function OrderCardView({
   );
 }
 
+/** 주문받기 ON/OFF 표시. 보이기만 하고 누를 수 없다 (T25). */
+function AcceptingBadge({ accepting }: { accepting: boolean }) {
+  return (
+    <p
+      className={`text-sm leading-5 font-bold ${accepting ? "text-green-700" : "text-red-600"}`}
+    >
+      {accepting ? WIDGET_TEXTS.acceptingOn : WIDGET_TEXTS.acceptingOff}
+    </p>
+  );
+}
+
 export function WidgetScreen({
   view,
-  limit = null,
+  collapsed,
+  onCollapsedChange,
   linkFailed = false,
+  onCloseFailure,
   onCommand,
 }: Props) {
-  const cards = limit === null ? view.cards : view.cards.slice(0, limit);
-  const moreCount = view.moreCount + (view.cards.length - cards.length);
-  return (
-    <div className="flex flex-col gap-2 bg-white p-2">
-      <header className="flex items-center justify-between px-1">
+  // 안내를 보일지는 WidgetApp이 정해 linkFailed로 넘긴다(닫은 안내는 false). view.linkFailed(본 창 쪽 실패)도 거기서 합친다.
+  const failed = linkFailed;
+  // 머리(제목 + 주문받기 ON/OFF + 접기/펼치기 버튼)는 접힌 막대와 펼친 위젯이 똑같이 쓴다. 버튼도 같은 자리다.
+  const header = (
+    <header className="flex shrink-0 items-center justify-between p-2 px-3">
+      <div>
         <h1 className="text-xl font-bold">{WIDGET_TEXTS.title}</h1>
-        <button
-          type="button"
-          aria-label={WIDGET_TEXTS.closeAll}
-          onClick={() => onCommand({ type: "close-all" })}
-          className={CLOSE}
-        >
-          ×
-        </button>
-      </header>
-      {(linkFailed || view.linkFailed) && (
-        <p
-          role="alert"
-          className="rounded-xl bg-red-600 p-3 text-base font-bold text-white"
-        >
-          {WIDGET_TEXTS.useMainWindow}
-        </p>
-      )}
-      {view.autoOffCard && (
+        <AcceptingBadge accepting={view.accepting} />
+      </div>
+      <button
+        type="button"
+        onClick={() => onCollapsedChange(!collapsed)}
+        className={`min-h-11 rounded-lg px-3 text-lg font-bold ${collapsed ? "bg-gray-800 text-white" : "border border-gray-400 text-gray-800"}`}
+      >
+        {collapsed ? WIDGET_TEXTS.expand : WIDGET_TEXTS.collapse}
+      </button>
+    </header>
+  );
+  if (collapsed) {
+    return (
+      // 높이는 0장 펼친 위젯과 같은 WIDGET_MIN_HEIGHT로 고정한다.
+      <div
+        className="flex flex-col bg-white"
+        style={{ height: WIDGET_MIN_HEIGHT }}
+      >
+        {header}
+        {failed ? (
+          // 44px 버튼이 들어가도 머리 64 + 44 = 108px라 막대 높이 120을 넘지 않는다.
+          <div role="alert" className="flex items-center gap-2 px-3">
+            <p className="flex-1 text-base leading-6 font-bold text-red-600">
+              {WIDGET_TEXTS.useMainWindow}
+            </p>
+            {onCloseFailure && (
+              <button
+                type="button"
+                onClick={onCloseFailure}
+                className="min-h-11 rounded-lg border border-red-600 px-3 text-base font-bold text-red-600"
+              >
+                {WIDGET_TEXTS.closeFailure}
+              </button>
+            )}
+          </div>
+        ) : (
+          <p className="px-3 text-lg leading-7 font-bold">
+            {WIDGET_TEXTS.collapsed(
+              view.cards.filter((c) => c.status !== "picked-up").length,
+            )}
+          </p>
+        )}
+      </div>
+    );
+  }
+  return (
+    // max-h-screen: 창 높이를 넘지 않게 해서 머리는 고정하고 목록만 스크롤시킨다. 창 높이는 WidgetApp이 화면 높이까지로 맞춘다 (T25).
+    <div
+      className="flex max-h-screen flex-col bg-white"
+      style={{ minHeight: WIDGET_MIN_HEIGHT }}
+    >
+      {header}
+      {/* 안내는 스크롤 목록 밖, 머리 바로 아래에 고정한다. 목록을 내려 보고 있어도 바로 보이고 보던 위치는 그대로다 (T25). */}
+      {(failed || view.autoOffCard) && (
         <div
-          role="alert"
-          tabIndex={0}
-          onClick={() => onCommand({ type: "auto-off-open" })}
-          onKeyDown={(e) => {
-            if (
-              e.target === e.currentTarget &&
-              (e.key === "Enter" || e.key === " ")
-            ) {
-              e.preventDefault();
-              onCommand({ type: "auto-off-open" });
-            }
-          }}
-          className="flex items-start gap-1 rounded-xl bg-red-600 p-3 text-base font-bold text-white"
+          data-widget-fixed
+          className="flex shrink-0 flex-col gap-2 px-2 pb-2"
         >
-          <p className="flex-1">{AUTO_OFF_BANNER}</p>
-          <button
-            type="button"
-            aria-label={WIDGET_TEXTS.closeCard}
-            onClick={(e) => {
-              e.stopPropagation();
-              onCommand({ type: "auto-off-close" });
-            }}
-            className="flex min-h-11 min-w-11 items-center justify-center text-2xl"
-          >
-            ×
-          </button>
+          {failed && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-xl bg-red-600 p-3 text-base font-bold text-white"
+            >
+              <p className="flex-1">{WIDGET_TEXTS.useMainWindow}</p>
+              {onCloseFailure && (
+                <button
+                  type="button"
+                  onClick={onCloseFailure}
+                  className="min-h-11 rounded-lg border border-white px-3"
+                >
+                  {WIDGET_TEXTS.closeFailure}
+                </button>
+              )}
+            </div>
+          )}
+          {view.autoOffCard && (
+            <div
+              role="alert"
+              tabIndex={0}
+              onClick={() => onCommand({ type: "auto-off-open" })}
+              onKeyDown={(e) => {
+                if (
+                  e.target === e.currentTarget &&
+                  (e.key === "Enter" || e.key === " ")
+                ) {
+                  e.preventDefault();
+                  onCommand({ type: "auto-off-open" });
+                }
+              }}
+              className="flex items-start gap-1 rounded-xl bg-red-600 p-3 text-base font-bold text-white"
+            >
+              <p className="flex-1">{AUTO_OFF_BANNER}</p>
+              <button
+                type="button"
+                aria-label={WIDGET_TEXTS.closeCard}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCommand({ type: "auto-off-close" });
+                }}
+                className="flex min-h-11 min-w-11 items-center justify-center text-2xl"
+              >
+                ×
+              </button>
+            </div>
+          )}
         </div>
       )}
-      {cards.map((card) => (
-        <OrderCardView key={card.orderId} card={card} onCommand={onCommand} />
-      ))}
-      {moreCount > 0 && (
-        <button
-          type="button"
-          onClick={() => onCommand({ type: "more" })}
-          className="min-h-11 rounded-lg bg-gray-800 text-lg font-bold text-white"
-        >
-          {WIDGET_TEXTS.moreOrders(moreCount)}
-        </button>
-      )}
+      <div
+        data-widget-list
+        className="flex min-h-0 touch-pan-y flex-col gap-2 overflow-y-auto overscroll-contain p-2 pt-0"
+      >
+        {view.cards.length === 0 && !failed && (
+          <p className="py-2 text-center text-lg leading-7 text-gray-600">
+            {WIDGET_TEXTS.empty}
+          </p>
+        )}
+        {view.cards.map((card) => (
+          <OrderCardView key={card.orderId} card={card} onCommand={onCommand} />
+        ))}
+      </div>
     </div>
   );
 }

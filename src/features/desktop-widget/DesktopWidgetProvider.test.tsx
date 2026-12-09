@@ -42,17 +42,16 @@ const STORE: Session = {
   accessToken: "t",
 };
 
-function setup(front: boolean, options: { listenFails?: boolean } = {}) {
+function setup(options: { listenFails?: boolean; preload?: number } = {}) {
   const backend = createMockOrderBackend({
     delayMs: 0,
     pickupRange: ONE_BASED,
   });
+  if (options.preload) backend.dev.addOrders(options.preload);
   const sound: SoundPlayer = { playNewOrder: vi.fn(), playWarning: vi.fn() };
-  const state = { front };
   let handler: ((c: WidgetCommand) => void) | null = null;
   const views: WidgetView[] = [];
   const host: WidgetHost = {
-    isMainFront: vi.fn(async () => state.front),
     bringMainToFront: vi.fn(async () => {}),
     publish: vi.fn(async (v) => void views.push(v)),
     onCommand: vi.fn(async (h) => {
@@ -90,7 +89,6 @@ function setup(front: boolean, options: { listenFails?: boolean } = {}) {
     backend,
     sound,
     host,
-    state,
     view: () => views[views.length - 1],
     send: async (c: WidgetCommand) => {
       await act(async () => {
@@ -113,17 +111,14 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("뜨는 조건 (3.2)", () => {
-  it("본 창이 앞이면 알림음만 낸다", async () => {
-    const t = setup(true);
+  it("로그인하면 카드가 0장이어도 위젯이 바로 뜬다. 본 창이 앞이어도 마찬가지다 (T25)", async () => {
+    const t = setup();
     await flush();
-    act(() => t.backend.dev.addOrders(1));
-    await flush();
-    expect(t.sound.playNewOrder).toHaveBeenCalledTimes(1);
-    expect(t.view().visible).toBe(false);
+    expect(t.view()).toMatchObject({ visible: true, cards: [] });
   });
 
-  it("본 창이 앞이 아니면 위젯을 띄우고, 같은 순간 여러 건이어도 소리는 한 번이다", async () => {
-    const t = setup(false);
+  it("새 주문이 오면 카드가 더해지고, 같은 순간 여러 건이어도 소리는 한 번이다", async () => {
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(3));
     await flush();
@@ -132,22 +127,20 @@ describe("뜨는 조건 (3.2)", () => {
     expect(t.view().cards).toHaveLength(3);
   });
 
-  it("위젯이 떠 있는데 본 창이 앞으로 와도 그대로 두고, 카드만 더한다", async () => {
-    const t = setup(false);
+  it("카드가 0장이 돼도 위젯은 숨지 않는다 (T25)", async () => {
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
-    t.state.front = true;
-    act(() => t.backend.dev.addOrders(1));
+    act(() => t.backend.dev.deleteAllOrders());
     await flush();
-    expect(t.view().visible).toBe(true);
-    expect(t.view().cards).toHaveLength(2);
+    expect(t.view()).toMatchObject({ visible: true, cards: [] });
   });
 });
 
 describe("30초 반복 (2장)", () => {
   it("접수대기가 있으면 30초마다 울리고, 모두 처리하면 멈춘다", async () => {
-    const t = setup(true);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -162,34 +155,22 @@ describe("30초 반복 (2장)", () => {
     expect(t.sound.playNewOrder).toHaveBeenCalledTimes(3);
   });
 
-  it("본 창이 앞이 아니면 반복 때 닫은 위젯과 접수대기 카드를 다시 띄운다", async () => {
-    const t = setup(false);
+  it("반복 때 닫은 접수대기 카드를 다시 띄운다", async () => {
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(2));
     await flush();
     await t.send({ type: "close-card", orderId: "mock-order-1" });
     expect(t.view().cards).toHaveLength(1);
-    await t.send({ type: "close-all" });
-    expect(t.view().visible).toBe(false);
 
     await advance(ALERT_REPEAT_MS);
-    expect(t.view().visible).toBe(true);
     expect(t.view().cards).toHaveLength(2);
-  });
-
-  it("본 창이 앞이면 반복 때 위젯은 띄우지 않는다", async () => {
-    const t = setup(true);
-    await flush();
-    act(() => t.backend.dev.addOrders(1));
-    await flush();
-    await advance(ALERT_REPEAT_MS);
-    expect(t.view().visible).toBe(false);
   });
 });
 
-describe("카드 [×] · 머리 [×] (3.4)", () => {
-  it("제조중 카드를 닫으면 반복이 와도 다시 뜨지 않고, 머리 [×] 뒤 새 주문에는 다시 뜬다", async () => {
-    const t = setup(false);
+describe("카드 [×] (3.4)", () => {
+  it("제조중 카드를 닫으면 반복이 와도 다시 뜨지 않는다", async () => {
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(2));
     await flush();
@@ -197,18 +178,12 @@ describe("카드 [×] · 머리 [×] (3.4)", () => {
     await t.send({ type: "close-card", orderId: "mock-order-1" });
     await advance(ALERT_REPEAT_MS);
     expect(t.view().cards.map((c) => c.orderId)).toEqual(["mock-order-2"]);
-
-    await t.send({ type: "close-all" });
-    expect(t.view().visible).toBe(false);
-    act(() => t.backend.dev.addOrders(1));
-    await flush();
-    expect(t.view().visible).toBe(true);
   });
 });
 
 describe("위젯에서 처리 (3.4, 7장 3)", () => {
   it("[주문접수]하면 위젯 카드도 본 창 카드도 제조중으로 바뀐다", async () => {
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -218,7 +193,7 @@ describe("위젯에서 처리 (3.4, 7장 3)", () => {
   });
 
   it("[픽업완료] 뒤 5초 동안 「완료 취소」 카드가 남고, [완료 취소]하면 제조완료로 돌아온다", async () => {
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -236,8 +211,8 @@ describe("위젯에서 처리 (3.4, 7장 3)", () => {
     expect(t.view().cards[0].status).toBe("ready");
   });
 
-  it("[완료 취소]를 안 누르면 5초 뒤 카드가 사라지고 위젯도 숨는다", async () => {
-    const t = setup(false);
+  it("[완료 취소]를 안 누르면 5초 뒤 카드가 사라지고, 위젯은 빈 채로 남는다", async () => {
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -246,11 +221,11 @@ describe("위젯에서 처리 (3.4, 7장 3)", () => {
     }
     await advance(5000);
     expect(t.view().cards).toHaveLength(0);
-    expect(t.view().visible).toBe(false);
+    expect(t.view().visible).toBe(true);
   });
 
   it("실패하면 그 카드에 「#번호 …」 문구를 3초 보인다", async () => {
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -270,7 +245,7 @@ describe("위젯에서 처리 (3.4, 7장 3)", () => {
   });
 
   it("[주문취소]는 본 창을 앞으로 가져와 취소 사유 팝업을 연다", async () => {
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -280,7 +255,7 @@ describe("위젯에서 처리 (3.4, 7장 3)", () => {
   });
 
   it("카드를 누르면 본 창을 앞으로 가져와 그 주문의 요약 팝업을 연다", async () => {
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -291,48 +266,103 @@ describe("위젯에서 처리 (3.4, 7장 3)", () => {
 });
 
 describe("자동 OFF 안내 카드 (Q54)", () => {
-  it("본 창이 앞이 아니면 카드가 뜨고, [×]로 닫으면 다시 뜨지 않는다", async () => {
-    const t = setup(false);
+  it("카드가 뜨고, [×]로 닫으면 다시 뜨지 않는다", async () => {
+    const t = setup();
     await flush();
     act(() => t.backend.dev.triggerAutoOff());
     await flush();
     expect(t.view()).toMatchObject({ visible: true, autoOffCard: true });
 
     await t.send({ type: "auto-off-close" });
-    expect(t.view().visible).toBe(false);
+    expect(t.view().autoOffCard).toBe(false);
     await advance(ALERT_REPEAT_MS);
     expect(t.view().autoOffCard).toBe(false);
   });
 });
 
+describe("첫 주문 조회 뒤 펼침 (T25)", () => {
+  it("로그인 · 재시작 때 이미 주문이 있으면 첫 조회가 끝난 뒤 알림 번호가 올라 펼쳐진다", async () => {
+    const t = setup({ preload: 2 });
+    await flush();
+    expect(t.view().cards).toHaveLength(2);
+    expect(t.view().alertSeq).toBeGreaterThan(0);
+  });
+
+  it("주문이 0장이면 알림 번호가 그대로라 막대로 남는다", async () => {
+    const t = setup();
+    await flush();
+    expect(t.view().cards).toHaveLength(0);
+    expect(t.view().alertSeq).toBe(0);
+  });
+
+  it("위젯 표시를 끈 동안에는 알림 번호가 오르지 않는다", async () => {
+    localStorage.setItem(
+      "widgetSettings",
+      JSON.stringify({ ...DISABLED_SETTINGS }),
+    );
+    const t = setup({ preload: 1 });
+    await flush();
+    act(() => t.backend.dev.addOrders(1));
+    await flush();
+    await advance(ALERT_REPEAT_MS);
+    expect(t.view().visible).toBe(false);
+    expect(t.view().alertSeq).toBe(0);
+  });
+});
+
+describe("주문받기 상태 전달 (T25)", () => {
+  it("본 창의 주문받기 상태를 화면에 실어 보낸다", async () => {
+    const t = setup();
+    await flush();
+    expect(t.view().accepting).toBe(false); // 켤 때는 OFF로 시작 (Q03)
+    fireEvent.click(screen.getByRole("switch", { name: "주문 받기" }));
+    await flush();
+    expect(t.view().accepting).toBe(true);
+  });
+
+  it("ON → OFF → ON 전환이 위젯 화면에 바로 반영된다 (본 창 토글이 바꾸는 그 상태)", async () => {
+    const t = setup();
+    await flush();
+    const toggle = () => screen.getByRole("switch", { name: "주문 받기" });
+    fireEvent.click(toggle());
+    await flush();
+    expect(t.view().accepting).toBe(true);
+
+    fireEvent.click(toggle());
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "주문 중단",
+      }),
+    );
+    await flush();
+    expect(t.view().accepting).toBe(false);
+
+    fireEvent.click(toggle());
+    await flush();
+    expect(t.view().accepting).toBe(true);
+    // 위젯에 보낸 화면 기록에도 ON · OFF · ON이 차례로 남는다.
+    const seen = vi
+      .mocked(t.host.publish)
+      .mock.calls.map(([v]) => v.accepting)
+      .filter((v, i, a) => i === 0 || v !== a[i - 1]);
+    expect(seen.slice(-3)).toEqual([true, false, true]);
+  });
+});
+
+describe("자동 OFF 알림 번호 (T25)", () => {
+  it("서버 자동 OFF가 일어나면 알림 번호가 올라가 접힌 막대가 펼쳐진다", async () => {
+    const t = setup();
+    await flush();
+    const before = t.view().alertSeq;
+    act(() => t.backend.dev.triggerAutoOff());
+    await flush();
+    expect(t.view().alertSeq).toBeGreaterThan(before);
+  });
+});
+
 describe("안전장치 · 연결 분기 (③ 리뷰)", () => {
-  it("본 창이 앞인지 못 읽으면 놓치지 않으려고 위젯을 띄운다", async () => {
-    const t = setup(true);
-    await flush();
-    vi.mocked(t.host.isMainFront).mockRejectedValue(new Error("창 정보 없음"));
-    act(() => t.backend.dev.addOrders(1));
-    await flush();
-    expect(t.view().visible).toBe(true);
-  });
-
-  it("카드가 0장이 돼 숨은 뒤 본 창이 앞일 때 새 주문이 오면 위젯은 뜨지 않는다", async () => {
-    const t = setup(false);
-    await flush();
-    act(() => t.backend.dev.addOrders(1));
-    await flush();
-    for (const action of ["accept", "complete", "pickup"] as const) {
-      await t.send({ type: "action", orderId: "mock-order-1", action });
-    }
-    await advance(5000);
-    expect(t.view().visible).toBe(false);
-    t.state.front = true;
-    act(() => t.backend.dev.addOrders(1));
-    await flush();
-    expect(t.view().visible).toBe(false);
-  });
-
   it("로그아웃하면 위젯이 숨고 30초 반복도 멈춘다", async () => {
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -353,7 +383,7 @@ describe("안전장치 · 연결 분기 (③ 리뷰)", () => {
   });
 
   it("새 주문이 오면 30초 반복을 그때부터 다시 센다", async () => {
-    const t = setup(true);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -368,7 +398,7 @@ describe("안전장치 · 연결 분기 (③ 리뷰)", () => {
   });
 
   it("다른 탭에 있어도 카드를 누르면 주문접수 탭에서 그 주문의 요약 팝업을 연다", async () => {
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(2));
     await flush();
@@ -382,7 +412,7 @@ describe("안전장치 · 연결 분기 (③ 리뷰)", () => {
   });
 
   it("위젯 카드를 두 번째 눌러도(첫 요청 처리 뒤) 다시 열린다", async () => {
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(2));
     await flush();
@@ -393,21 +423,23 @@ describe("안전장치 · 연결 분기 (③ 리뷰)", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("#2");
   });
 
-  it("「+ N건 더 있음」은 주문접수 첫 탭만 열고 팝업은 열지 않는다", async () => {
-    const t = setup(false);
+  it("새 주문과 30초 반복 알림마다 화면의 알림 번호가 올라간다 (접힌 위젯을 펼치는 신호, T25)", async () => {
+    const t = setup();
     await flush();
-    fireEvent.click(screen.getByRole("tab", { name: "주문내역" }));
-    await t.send({ type: "more" });
-    expect(t.host.bringMainToFront).toHaveBeenCalled();
-    expect(screen.getByRole("tab", { name: "주문접수" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => t.backend.dev.addOrders(1));
+    await flush();
+    const first = t.view().alertSeq;
+    expect(first).toBeGreaterThan(0);
+    await advance(ALERT_REPEAT_MS);
+    const second = t.view().alertSeq;
+    expect(second).toBeGreaterThan(first);
+    act(() => t.backend.dev.addOrders(1));
+    await flush();
+    expect(t.view().alertSeq).toBeGreaterThan(second);
   });
 
   it("[완료 취소]가 5초 끝에 거절되면 문구를 보인다", async () => {
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -424,7 +456,7 @@ describe("안전장치 · 연결 분기 (③ 리뷰)", () => {
   });
 
   it("[픽업완료]가 실패하면 보통 카드로 돌아온다", async () => {
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -437,16 +469,8 @@ describe("안전장치 · 연결 분기 (③ 리뷰)", () => {
     expect(t.view().cards[0].undoExpiresAt).toBeUndefined();
   });
 
-  it("자동 OFF: 본 창이 앞이면 위젯이 뜨지 않는다", async () => {
-    const t = setup(true);
-    await flush();
-    act(() => t.backend.dev.triggerAutoOff());
-    await flush();
-    expect(t.view().visible).toBe(false);
-  });
-
   it("다른 PC가 처리해 취소할 수 없게 되면 취소 사유 팝업이 닫힌다", async () => {
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -460,7 +484,7 @@ describe("안전장치 · 연결 분기 (③ 리뷰)", () => {
 
 describe("연결 실패 · 취소 불가 안내 (사용자 결정 A-2 · B-2)", () => {
   it("동작 받기 등록이 계속 실패하면 다시 시도하다가 위젯에 「본 화면에서 처리해 주세요」를 알린다", async () => {
-    const t = setup(false, { listenFails: true });
+    const t = setup({ listenFails: true });
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -471,7 +495,7 @@ describe("연결 실패 · 취소 불가 안내 (사용자 결정 A-2 · B-2)", 
   });
 
   it("[주문취소] 때 이미 처리된 주문이면 본 창을 앞으로 가져온 뒤 「#번호 …」 토스트를 보인다", async () => {
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -486,7 +510,7 @@ describe("연결 실패 · 취소 불가 안내 (사용자 결정 A-2 · B-2)", 
   });
 
   it("목록에서 사라진 주문이면 번호 없이 원문만 보인다", async () => {
-    const t = setup(false);
+    const t = setup();
     await flush();
     await t.send({ type: "cancel", orderId: "없는-주문" });
     expect(screen.getByRole("status")).toHaveTextContent(
@@ -507,7 +531,7 @@ describe("환경설정 반영 (T10)", () => {
         volume: 40,
       }),
     );
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -524,7 +548,7 @@ describe("환경설정 반영 (T10)", () => {
         volume: 40,
       }),
     );
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(2));
     await flush();
@@ -535,7 +559,7 @@ describe("환경설정 반영 (T10)", () => {
   });
 
   it("실행 중에 환경설정을 바꾸면 이미 뜬 위젯 화면이 바로 바뀐다", async () => {
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(2));
     await flush();
@@ -556,7 +580,7 @@ describe("환경설정 반영 (T10)", () => {
     expect(t.view().position).toBe("top-left");
   });
 
-  it("위젯 표시를 끄면 새 주문 · 30초 반복에도 위젯이 안 뜨고 알림음은 울리며, 켜면 다시 뜬다 (T24)", async () => {
+  it("위젯 표시를 끄면 위젯이 안 뜨고 알림음은 울리며, 켜면 바로 뜬다 (T24 · T25)", async () => {
     localStorage.setItem(
       "widgetSettings",
       JSON.stringify({
@@ -567,7 +591,7 @@ describe("환경설정 반영 (T10)", () => {
         volume: 40,
       }),
     );
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -582,13 +606,11 @@ describe("환경설정 반영 (T10)", () => {
     fireEvent.click(screen.getByRole("tab", { name: "환경설정" }));
     fireEvent.click(screen.getByRole("button", { name: "켜기" }));
     await flush();
-    expect(t.view().visible).toBe(false); // 켠 순간 바로 뜨지는 않는다
-    await advance(ALERT_REPEAT_MS);
-    expect(t.view().visible).toBe(true);
+    expect(t.view().visible).toBe(true); // 켜면 다음 주문을 기다리지 않고 바로 뜬다 (T25)
   });
 
   it("위젯이 떠 있을 때 끄면 바로 닫히고, 30초 반복에도 다시 뜨지 않는다 (T24)", async () => {
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -601,56 +623,22 @@ describe("환경설정 반영 (T10)", () => {
     expect(t.view().visible).toBe(false);
   });
 
-  it("꺼진 동안에는 본 창이 앞인지 묻지도 않는다 (T24 ③ 리뷰)", async () => {
+  it("[켜기]하면 주문을 기다리지 않고 바로 뜬다 (T25)", async () => {
     localStorage.setItem(
       "widgetSettings",
       JSON.stringify({ ...DISABLED_SETTINGS }),
     );
-    const t = setup(false);
-    await flush();
-    act(() => t.backend.dev.addOrders(1));
-    await flush();
-    await advance(ALERT_REPEAT_MS);
-    expect(t.sound.playNewOrder).toHaveBeenCalledTimes(2);
-    expect(t.host.isMainFront).not.toHaveBeenCalled();
-  });
-
-  it("[켜기] 뒤 새 주문이 오면 위젯이 뜬다 (T24 ③ 리뷰)", async () => {
-    localStorage.setItem(
-      "widgetSettings",
-      JSON.stringify({ ...DISABLED_SETTINGS }),
-    );
-    const t = setup(false);
-    await flush();
-    fireEvent.click(screen.getByRole("tab", { name: "환경설정" }));
-    fireEvent.click(screen.getByRole("button", { name: "켜기" }));
-    await flush();
-    act(() => t.backend.dev.addOrders(1));
-    await flush();
-    expect(t.view().visible).toBe(true);
-  });
-
-  it("본 창이 앞인지 묻는 사이 [끄기] → [켜기]를 하면 늦게 온 답으로 위젯을 띄우지 않는다 (T24 ④ 봇)", async () => {
-    const t = setup(false);
-    await flush();
-    let answer: (front: boolean) => void = () => {};
-    vi.mocked(t.host.isMainFront).mockImplementationOnce(
-      () => new Promise<boolean>((resolve) => (answer = resolve)),
-    );
-    act(() => t.backend.dev.addOrders(1));
-    await flush();
-    expect(t.view().visible).toBe(false); // 아직 답을 기다린다
-    fireEvent.click(screen.getByRole("tab", { name: "환경설정" }));
-    fireEvent.click(screen.getByRole("button", { name: "끄기" }));
-    fireEvent.click(screen.getByRole("button", { name: "켜기" }));
-    await flush();
-    await act(async () => answer(false));
+    const t = setup();
     await flush();
     expect(t.view().visible).toBe(false);
+    fireEvent.click(screen.getByRole("tab", { name: "환경설정" }));
+    fireEvent.click(screen.getByRole("button", { name: "켜기" }));
+    await flush();
+    expect(t.view().visible).toBe(true);
   });
 
   it("끌 때 위젯 창에 숨김 화면 전달이 실패하면 다시 보내 결국 숨긴다 (T24 ④ 봇)", async () => {
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(1));
     await flush();
@@ -675,7 +663,7 @@ describe("환경설정 반영 (T10)", () => {
         volume: 40,
       }),
     );
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.triggerAutoOff());
     await flush();
@@ -684,14 +672,14 @@ describe("환경설정 반영 (T10)", () => {
   });
 
   it("[전체 주문 삭제] 뒤에는 위젯 · 30초 반복이 빈 목록을 따른다", async () => {
-    const t = setup(false);
+    const t = setup();
     await flush();
     act(() => t.backend.dev.addOrders(2));
     await flush();
     expect(t.view().visible).toBe(true);
     act(() => t.backend.dev.deleteAllOrders());
     await flush();
-    expect(t.view().visible).toBe(false);
+    expect(t.view()).toMatchObject({ visible: true, cards: [] });
     vi.mocked(t.sound.playNewOrder).mockClear();
     await advance(ALERT_REPEAT_MS * 2);
     expect(t.sound.playNewOrder).not.toHaveBeenCalled();

@@ -78,6 +78,7 @@ export function OrdersProvider({
   const syncRef = useRef<OrderSync | null>(null);
   const newOrderListeners = useRef(new Set<(order: Order) => void>());
   const acceptedListeners = useRef(new Set<(order: Order) => void>());
+  const firstLoadedListeners = useRef(new Set<() => void>());
   // 렌더마다 바뀌는 actions 때문에 수신이 다시 시작되지 않게 ref로 읽는다.
   const applyAcceptingRef = useRef(actions.applyServerAccepting);
   useEffect(() => {
@@ -98,6 +99,7 @@ export function OrdersProvider({
         applyAcceptingRef.current(accepting, autoOff),
       onNewOrder: (order) => notify(newOrderListeners.current, order),
       onAccepted: (order) => notify(acceptedListeners.current, order),
+      onFirstLoaded: () => firstLoadedListeners.current.forEach((l) => l()),
     });
     syncRef.current = sync;
     void sync.start();
@@ -148,6 +150,10 @@ export function OrdersProvider({
       onAccepted: (listener) => {
         acceptedListeners.current.add(listener);
         return () => acceptedListeners.current.delete(listener);
+      },
+      onFirstLoaded: (listener) => {
+        firstLoadedListeners.current.add(listener);
+        return () => firstLoadedListeners.current.delete(listener);
       },
     }),
     [orders, state, connection, sound],
