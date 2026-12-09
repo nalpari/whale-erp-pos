@@ -46,9 +46,10 @@ sources:
 - `docs/test-scenarios/T24-status-badge-widget-toggle.md`(새)
 
 # 검증
-- 지휘 세션이 직접 실행(2026-12-09): `pnpm lint` · `pnpm typecheck` · `pnpm format:check` · `pnpm test`(914 통과 · 5 건너뜀) · `pnpm build` 통과. Rust 변경 없음(작업 세션의 cargo 3종 통과 보고)
+- 지휘 세션이 직접 실행(2026-12-09): `pnpm lint` · `pnpm typecheck` · `pnpm format:check` · `pnpm test`(916 통과 · 5 건너뜀) · `pnpm build` 통과. Rust 변경 없음(작업 세션의 cargo 3종 통과 보고)
 - 창 크기(작업 세션 측정, agent-browser): 1024 × 768 · 1280 × 768 · 1366 × 768 · 1536 × 864 모두 scrollHeight = clientHeight
 - ② 리뷰: 블로커 0 · 아님 5 → 4 고침, 1 스펙대로 허용
+- ④ PR 봇: 지적 2 → 모두 고침(사용자 결정)
 - ③ 리뷰: 블로커 0 · 아님 10 → 5 고침(넓은 창 넘침 — 사용자 A-1, 테스트 3, 주석), 5 안 고침(시나리오로 확인 2, 원래 있던 동작 · 구조 3)
 - 실제 창: `docs/test-scenarios/T24-status-badge-widget-toggle.md` (사용자 확인 전)
 
@@ -61,7 +62,7 @@ sources:
 # 남은 일 / 위험
 - 위젯설정은 1024 × 768에서 여유가 0px라 줄을 더하면 스크롤이 생긴다
 - [끄기] 저장이 실패하면 이번 실행에서만 꺼지고 다시 켜면 켜짐(원래 있던 동작)
-- 끌 때 숨김 화면 전달이 실패하면 위젯이 남을 수 있음(원래 있던 구조, 로그는 남음)
+- 위젯 화면 전달이 5번(3초 간격) 다 실패하면 위젯이 남을 수 있음(로그는 남음)
 
 # 히스토리
 - 2026-12-09T10:28+09:00 계획 승인 · 결정 F-1 · G-1 (사용자)
@@ -74,6 +75,8 @@ sources:
 - 2026-12-09T10:44+09:00 ③ 리뷰(t24-status-badge-widget-toggle-39, Opus 5.5): 블로커 0 · 아님 10 → 넓은 창 넘침은 사용자 A-1(미리보기 너비 456px로 막음), 테스트 3 · 주석 고침, 나머지 안 고침
 - 2026-12-09T10:44+09:00 ③ 처리 보고 · 지휘 세션 확인(test 914)
 - 2026-12-09T10:47+09:00 사용자 "커밋해"
+- 2026-12-09T11:02+09:00 PR #5 열기 · 작업 요약 댓글. docs/okf/log.md가 main과 충돌해 사용자 승인 뒤 main을 작업 브랜치에 머지(f115549, 두 줄 다 남김)
+- 2026-12-09T11:02+09:00 ④ PR 봇: 지적 2(끄기 · 켜기 사이 늦은 표시, 숨김 전달 실패 재시도 없음) → 블로커 아님, 사용자가 모두 고치기로 함 → 세대 번호로 늦은 reveal 무효, 화면 전달 실패 때 3초 간격 최대 5번 재시도. 지휘 세션 확인(test 916)
 
 [^spec-history]: docs/specs/SPEC-order-history.md 3장
 [^spec-widget]: docs/specs/SPEC-settings-widget.md 11장 F
