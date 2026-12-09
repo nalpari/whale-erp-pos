@@ -267,6 +267,20 @@ describe("WidgetScreen", () => {
     );
   });
 
+  it("연결 실패 안내와 자동 OFF 안내 카드는 스크롤 목록 밖, 머리 바로 아래에 고정된다 (T25 ④ 봇)", () => {
+    setup(view({ autoOffCard: true }), false, { linkFailed: true });
+    const list = document.querySelector<HTMLElement>("[data-widget-list]")!;
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(2);
+    for (const a of alerts) expect(list).not.toContainElement(a);
+    expect(list).toContainElement(screen.getByLabelText("픽업번호 12"));
+    const header = screen.getByRole("heading", { name: "새 주문 알림" })
+      .parentElement!.parentElement!;
+    expect(header.nextElementSibling).toContainElement(alerts[0]);
+    expect(header.nextElementSibling).toContainElement(alerts[1]);
+    expect(header.nextElementSibling).not.toBe(list);
+  });
+
   it("카드가 0장이면 「들어온 주문이 없습니다」 한 줄을 보인다 (T25)", () => {
     setup(view({ cards: [] }));
     expect(screen.getByText("들어온 주문이 없습니다")).toBeVisible();

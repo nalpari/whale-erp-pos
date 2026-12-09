@@ -19,7 +19,8 @@ export function WidgetApp({ client }: { client: WidgetClient }) {
   const [viewFailed, setViewFailed] = useState(false);
   const [sendFailed, setSendFailed] = useState(false);
   // 연결 실패 안내의 [닫기]를 눌렀다. 안내만 닫힌다: 화면 받기 실패(viewFailed)는 보낼 화면이 없어 위젯도 숨고(회복하면 다시 뜸),
-  // 보내기 실패 · 본 창 쪽 실패는 위젯이 늘 떠 있다. 새로 실패하면 안내가 다시 보인다.
+  // 보내기 실패 · 본 창 쪽 실패는 위젯이 늘 떠 있다. 닫은 안내는 같은 실패가 이어지는 동안 안 보이고, 본 창 쪽 실패가 새로 생기거나
+  // 사용자가 다시 누른 동작이 또 실패하면 다시 보인다(다시 시도한 동작이 실패했다는 걸 알려야 하므로).
   const [failureClosed, setFailureClosed] = useState(false);
   const [mainFailed, setMainFailed] = useState(false);
   if (!!view.linkFailed !== mainFailed) {

@@ -275,57 +275,62 @@ export function WidgetScreen({
       style={{ minHeight: WIDGET_MIN_HEIGHT }}
     >
       {header}
+      {/* 안내는 스크롤 목록 밖, 머리 바로 아래에 고정한다. 목록을 내려 보고 있어도 바로 보이고 보던 위치는 그대로다 (T25). */}
+      {(failed || view.autoOffCard) && (
+        <div className="flex shrink-0 flex-col gap-2 px-2 pb-2">
+          {failed && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-xl bg-red-600 p-3 text-base font-bold text-white"
+            >
+              <p className="flex-1">{WIDGET_TEXTS.useMainWindow}</p>
+              {onCloseFailure && (
+                <button
+                  type="button"
+                  onClick={onCloseFailure}
+                  className="min-h-11 rounded-lg border border-white px-3"
+                >
+                  {WIDGET_TEXTS.closeFailure}
+                </button>
+              )}
+            </div>
+          )}
+          {view.autoOffCard && (
+            <div
+              role="alert"
+              tabIndex={0}
+              onClick={() => onCommand({ type: "auto-off-open" })}
+              onKeyDown={(e) => {
+                if (
+                  e.target === e.currentTarget &&
+                  (e.key === "Enter" || e.key === " ")
+                ) {
+                  e.preventDefault();
+                  onCommand({ type: "auto-off-open" });
+                }
+              }}
+              className="flex items-start gap-1 rounded-xl bg-red-600 p-3 text-base font-bold text-white"
+            >
+              <p className="flex-1">{AUTO_OFF_BANNER}</p>
+              <button
+                type="button"
+                aria-label={WIDGET_TEXTS.closeCard}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCommand({ type: "auto-off-close" });
+                }}
+                className="flex min-h-11 min-w-11 items-center justify-center text-2xl"
+              >
+                ×
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       <div
         data-widget-list
         className="flex min-h-0 touch-pan-y flex-col gap-2 overflow-y-auto overscroll-contain p-2 pt-0"
       >
-        {failed && (
-          <div
-            role="alert"
-            className="flex items-center gap-2 rounded-xl bg-red-600 p-3 text-base font-bold text-white"
-          >
-            <p className="flex-1">{WIDGET_TEXTS.useMainWindow}</p>
-            {onCloseFailure && (
-              <button
-                type="button"
-                onClick={onCloseFailure}
-                className="min-h-11 rounded-lg border border-white px-3"
-              >
-                {WIDGET_TEXTS.closeFailure}
-              </button>
-            )}
-          </div>
-        )}
-        {view.autoOffCard && (
-          <div
-            role="alert"
-            tabIndex={0}
-            onClick={() => onCommand({ type: "auto-off-open" })}
-            onKeyDown={(e) => {
-              if (
-                e.target === e.currentTarget &&
-                (e.key === "Enter" || e.key === " ")
-              ) {
-                e.preventDefault();
-                onCommand({ type: "auto-off-open" });
-              }
-            }}
-            className="flex items-start gap-1 rounded-xl bg-red-600 p-3 text-base font-bold text-white"
-          >
-            <p className="flex-1">{AUTO_OFF_BANNER}</p>
-            <button
-              type="button"
-              aria-label={WIDGET_TEXTS.closeCard}
-              onClick={(e) => {
-                e.stopPropagation();
-                onCommand({ type: "auto-off-close" });
-              }}
-              className="flex min-h-11 min-w-11 items-center justify-center text-2xl"
-            >
-              ×
-            </button>
-          </div>
-        )}
         {view.cards.length === 0 && !failed && (
           <p className="py-2 text-center text-lg leading-7 text-gray-600">
             {WIDGET_TEXTS.empty}
