@@ -23,6 +23,9 @@ import { NumberKeypad } from "./NumberKeypad";
 import { ORDER_SETTINGS_TEXTS as T } from "./order-settings-texts";
 
 type MinutesItem = "autoCancelMinutes" | "arrivalMinMinutes";
+
+/** 0시 다시 읽기가 실패했을 때 다시 시도하는 간격. */
+export const MIDNIGHT_RETRY_MS = 30_000;
 type Item = MinutesItem | "pickupRange";
 
 const sameRange = (a: PickupRange, b: PickupRange) =>
@@ -71,18 +74,18 @@ export function OrderSettingsScreen({ api, onSavingChange }: Props) {
 
   // 서버에서 다시 읽어 저장된 값 · 오늘 번호대를 맞춘다. 넣는 중인 칸(draft)은 건드리지 않는다. 실패하면 fallback을 확인된 값으로 둔다.
   const reloadServer = useCallback(
-    (fallback: LoadedOrderSettings, done: () => void) => {
+    (fallback: LoadedOrderSettings, done: (ok: boolean) => void) => {
       withTimeout((async () => api.load())()).then(
         (loaded) => {
           savedRef.current = loaded;
           setSettings(loaded);
-          done();
+          done(true);
         },
         (error: unknown) => {
           logFailure("load", error);
           savedRef.current = fallback;
           setSettings(fallback);
-          done();
+          done(false);
         },
       );
     },
@@ -110,14 +113,24 @@ export function OrderSettingsScreen({ api, onSavingChange }: Props) {
     arm();
     return () => clearTimeout(id);
   }, []);
-  // 저장 중이면 저장이 끝난 뒤 읽는다. 읽는 동안도 저장 중으로 두어 겹쳐 저장하지 않게 한다.
+  // 저장 중이면 저장이 끝난 뒤 읽는다. 읽는 동안도 저장 중으로 두어 겹쳐 저장 · 겹쳐 읽지 않게 한다.
+  // 실패하면 MIDNIGHT_RETRY_MS 뒤 다시 읽고, 성공하면 멈춘다(안 그러면 다음 0시까지 옛 안내가 남는다).
+  const [retryWait, setRetryWait] = useState(false);
   useEffect(() => {
     const saved = savedRef.current;
-    if (!midnightDue || saving || !saved) return;
-    setMidnightDue(false);
+    if (!midnightDue || retryWait || saving || !saved) return;
     setSaving(true);
-    reloadServer(saved, () => setSaving(false));
-  }, [midnightDue, saving, reloadServer]);
+    reloadServer(saved, (ok) => {
+      setSaving(false);
+      if (ok) setMidnightDue(false);
+      else setRetryWait(true);
+    });
+  }, [midnightDue, retryWait, saving, reloadServer]);
+  useEffect(() => {
+    if (!retryWait) return;
+    const id = setTimeout(() => setRetryWait(false), MIDNIGHT_RETRY_MS);
+    return () => clearTimeout(id);
+  }, [retryWait]);
 
   useEffect(() => {
     let current = true;
@@ -170,7 +183,8 @@ export function OrderSettingsScreen({ api, onSavingChange }: Props) {
 
   function save(item: Item, next: LoadedOrderSettings) {
     setSaving(true);
-    setSettings(next);
+    // 분 값은 바로 보여 주고(실패면 되돌림), 번호대는 서버가 확인한 뒤에만 바꾼다: 「내일 0시부터」 안내가 저장 전에 뜨지 않게.
+    if (item !== "pickupRange") setSettings(next);
     // 서버에는 저장할 칸만 보낸다(오늘 번호대는 서버가 정하는 값).
     const { autoCancelMinutes, arrivalMinMinutes, pickupRange } = next;
     const payload = { autoCancelMinutes, arrivalMinMinutes, pickupRange };

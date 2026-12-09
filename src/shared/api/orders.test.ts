@@ -400,6 +400,31 @@ describe("모의 서버", () => {
       }
     });
 
+    it("발급 시각을 한 번만 읽어, 읽는 사이에 0시가 지나도 번호대와 날짜가 어긋나지 않는다", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(2026, 11, 9, 12, 0));
+        const backend = createMockOrderBackend({
+          delayMs: 0,
+          pickupRange: { start: 100, end: 199 },
+        });
+        await backend.orderSettingsApi.save({
+          ...backend.orderSettingsApi.current(),
+          pickupRange: { start: 900, end: 999 },
+        });
+        backend.dev.addOrders(1);
+        // 시계를 읽을 때마다 1ms씩 가게 해, 주문 하나를 만드는 동안 0시를 넘기게 한다.
+        let t = new Date(2026, 11, 9, 23, 59, 59, 998).getTime();
+        const now = vi.spyOn(Date, "now").mockImplementation(() => t++);
+        backend.dev.addOrders(1);
+        now.mockRestore();
+        // 옛 날짜면 옛 번호대로 이어서(101), 새 날짜면 새 번호대 시작(900). 섞이면(옛 번호대 + 새 날짜 → 100) 안 된다.
+        expect([101, 900]).toContain((await numbers(backend))[1]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("번호대를 바꾸지 않아도 0시가 지나면 시작 번호부터 다시 센다", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       try {

@@ -73,7 +73,10 @@ export interface MockOrderSettingsOptions {
 /** 모의 구현. current()는 모의 주문 서버가 새 주문의 autoCancelAt · 픽업번호를 정할 때 쓴다(서버 안에서 같은 값을 본다). */
 export function createMockOrderSettingsApi(
   options: MockOrderSettingsOptions = {},
-): OrderSettingsApi & { current(): LoadedOrderSettings } {
+): OrderSettingsApi & {
+  /** now: 서버 시계. 부르는 쪽이 한 번 읽은 시각을 넘기면 그 시각의 날로 오늘 번호대를 정한다. */
+  current(now?: number): LoadedOrderSettings;
+} {
   const {
     delayMs = 300,
     shouldFail = () => false,
@@ -86,14 +89,14 @@ export function createMockOrderSettingsApi(
   let active: PickupRange = { ...pickupRange };
   let activeDay = startOfDay(Date.now());
   // 가정: 서버는 로컬 0시가 지나면 저장된 번호대를 오늘 번호대로 삼는다. 저장보다 먼저 넘겨야 그날 저장한 값이 그날 바로 쓰이지 않는다.
-  function rollDay() {
-    const today = startOfDay(Date.now());
+  function rollDay(now = Date.now()) {
+    const today = startOfDay(now);
     if (today === activeDay) return;
     activeDay = today;
     active = { ...stored.pickupRange };
   }
-  const snapshot = (): LoadedOrderSettings => {
-    rollDay();
+  const snapshot = (now?: number): LoadedOrderSettings => {
+    rollDay(now);
     return {
       ...stored,
       pickupRange: { ...stored.pickupRange },
@@ -115,7 +118,7 @@ export function createMockOrderSettingsApi(
       }, delayMs);
     });
   return {
-    load: () => reply("load", snapshot),
+    load: () => reply("load", () => snapshot()),
     save: ({ autoCancelMinutes, arrivalMinMinutes, pickupRange }) =>
       reply("save", () => {
         // 가정: 실서버도 규칙에 어긋난 번호대는 거절한다. 입력값은 문구에 넣지 않는다.

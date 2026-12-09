@@ -26,7 +26,7 @@ import { createMemoryTokenStore } from "../../shared/session/token-store";
 import { createFakeWindow } from "../../test/fakes";
 import { AppShell } from "../app-shell/AppShell";
 import { AppShellProvider } from "../app-shell/AppShellContext";
-import { OrderSettingsScreen } from "./OrderSettingsScreen";
+import { MIDNIGHT_RETRY_MS, OrderSettingsScreen } from "./OrderSettingsScreen";
 import {
   KEYPAD_TEXTS as K,
   ORDER_SETTINGS_TEXTS as T,
@@ -489,6 +489,59 @@ describe("주문설정 화면", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it("0시 다시 읽기가 실패하면 간격마다 한 번씩 다시 읽고, 성공하면 멈춘다", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 11, 9, 23, 50));
+        let failLoad = false;
+        const api = createMockOrderSettingsApi({
+          delayMs: 0,
+          shouldFail: (kind) => kind === "load" && failLoad,
+        });
+        const load = vi.spyOn(api, "load");
+        render(<OrderSettingsScreen onSavingChange={() => {}} api={api} />);
+        const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+        await tick(0);
+        typeRange(T.pickupRange.start, "300");
+        typeRange(T.pickupRange.end, "399");
+        fireEvent.click(saveButton());
+        await tick(10);
+        const pending = T.pickupRange.pending({ start: 300, end: 399 });
+        expect(screen.getByText(pending)).toBeInTheDocument();
+        const before = load.mock.calls.length;
+
+        failLoad = true;
+        await tick(10 * 60_000 + 10); // 0시 지남 → 읽기 실패
+        await tick(10); // 실패 처리 뒤 재시도 타이머가 걸린다(효과는 act 경계에서 돈다)
+        expect(load.mock.calls.length).toBe(before + 1);
+        expect(screen.getByText(pending)).toBeInTheDocument();
+        await tick(MIDNIGHT_RETRY_MS - 1_000); // 간격 전에는 다시 읽지 않는다
+        expect(load.mock.calls.length).toBe(before + 1);
+
+        failLoad = false; // 연결 복구
+        await tick(1_000 + 10);
+        await tick(10);
+        expect(load.mock.calls.length).toBe(before + 2);
+        expect(screen.queryByText(pending)).toBeNull();
+        await tick(MIDNIGHT_RETRY_MS * 5);
+        expect(load.mock.calls.length).toBe(before + 2); // 성공 뒤 추가 요청 없음
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("번호대 저장 응답을 기다리는 동안에는 「내일 0시부터」 안내를 띄우지 않는다", async () => {
+      await mount(createMockOrderSettingsApi({ delayMs: 50 }));
+      typeRange(T.pickupRange.start, "300");
+      typeRange(T.pickupRange.end, "399");
+      fireEvent.click(saveButton());
+      expect(screen.queryByText(/로 바뀝니다/)).toBeNull();
+      await screen.findByText(T.saved);
+      expect(
+        screen.getByText(T.pickupRange.pending({ start: 300, end: 399 })),
+      ).toBeInTheDocument();
     });
 
     it("분 값 저장이 실패해도 넣는 중인 번호대는 지우지 않는다", async () => {
