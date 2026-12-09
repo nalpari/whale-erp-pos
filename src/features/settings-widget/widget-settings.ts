@@ -1,4 +1,4 @@
-// 위젯설정(보일 상태 · 위치 · 알림음 크기)을 이 PC에 기억한다 (T10 스펙 5장, 11장 B). 정렬 저장(sort-storage.ts)과 같은 localStorage 방식이다.
+// 위젯설정(위젯 표시 · 보일 상태 · 위치 · 알림음 크기)을 이 PC에 기억한다 (T10 스펙 5장, 11장 B). 정렬 저장(sort-storage.ts)과 같은 localStorage 방식이다.
 import { logInfo } from "../../shared/log/log";
 import { logMessages } from "../../shared/log/log-messages";
 import type { WidgetStatus } from "../desktop-widget/widget-logic";
@@ -8,6 +8,8 @@ import {
 } from "../desktop-widget/widget-position";
 
 export interface WidgetSettings {
+  /** 끄면 바탕화면 위젯을 띄우지 않는다. 알림음 · 본 창 띠는 그대로다 (T24). */
+  enabled: boolean;
   /** 접수대기는 늘 보이므로 칸이 없다 (Q31 · 스펙 3장). */
   showPreparing: boolean;
   showReady: boolean;
@@ -21,6 +23,7 @@ export const VOLUME_MAX = 100;
 export const VOLUME_STEP = 10;
 
 export const DEFAULT_WIDGET_SETTINGS: WidgetSettings = {
+  enabled: true,
   showPreparing: true,
   showReady: true,
   position: "bottom-right",
@@ -58,12 +61,17 @@ export function loadWidgetSettings(): WidgetSettings {
       : {};
   let broken = typeof parsed !== "object" || parsed === null;
   // 항목마다 검사해, 이상한 항목만 기본값으로 둔다. 로그 판단은 모든 항목을 본 뒤에 한다.
-  const bool = (key: "showPreparing" | "showReady"): boolean => {
+  const bool = (key: "enabled" | "showPreparing" | "showReady"): boolean => {
     const value = obj[key];
     if (typeof value === "boolean") return value;
     broken = true;
     return DEFAULT_WIDGET_SETTINGS[key];
   };
+  // T24 이전에 저장한 값에는 칸이 없다: 깨진 값이 아니므로 로그 없이 켜짐으로 본다.
+  const enabled =
+    obj.enabled === undefined
+      ? DEFAULT_WIDGET_SETTINGS.enabled
+      : bool("enabled");
   const showPreparing = bool("showPreparing");
   const showReady = bool("showReady");
   const position = WIDGET_POSITIONS.find((p) => p === obj.position);
@@ -72,6 +80,7 @@ export function loadWidgetSettings(): WidgetSettings {
   if (!position || !volumeValid) broken = true;
   if (broken) void logInfo(logMessages.settingsFailed("load"));
   return {
+    enabled,
     showPreparing,
     showReady,
     position: position ?? DEFAULT_WIDGET_SETTINGS.position,

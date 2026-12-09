@@ -520,6 +520,23 @@ describe("상세 (3장)", () => {
     expect(button("주문서 인쇄")).toBeDisabled();
   });
 
+  it("머리 상태는 모든 상태에서 회색 꼬리표이고, 목록 행의 상태 색은 그대로다 (T24)", async () => {
+    await openOrder(1);
+    const badge = (label: string) =>
+      within(screen.getByRole("heading", { name: /#1/ })).getByText(label);
+    const GRAY = ["inline-block", "rounded-lg", "bg-gray-100", "text-gray-700"];
+    expect(badge("접수대기")).toHaveClass(...GRAY);
+    expect(badge("접수대기")).not.toHaveClass("text-orange-600");
+    await press(button("주문접수"));
+    expect(badge("제조중")).toHaveClass(...GRAY);
+    expect(badge("제조중")).not.toHaveClass("text-blue-600");
+    await press(button("제조완료"));
+    expect(badge("제조완료")).toHaveClass(...GRAY);
+    await press(button(HISTORY_TEXTS.back));
+    const row = screen.getAllByRole("listitem")[0];
+    expect(within(row).getByText("제조완료")).toHaveClass("text-green-600");
+  });
+
   it("다음 단계 버튼이 서버를 거쳐 상세를 바꾸고, 이전으로 돌아오면 목록 행도 바뀌어 있다", async () => {
     await openOrder(1);
     await press(button("주문접수"));

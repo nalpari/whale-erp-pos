@@ -1,5 +1,5 @@
 // 본 창 쪽 위젯 연결 (T06 스펙 3.2 · 3.4 · 4장). 주문 목록은 이 창 하나가 가지고, 위젯 창에는 그릴 화면만 보낸다.
-// - 새 주문 · 30초 반복: 알림음을 내고, 본 창이 앞이 아니면 위젯을 띄운다.
+// - 새 주문 · 30초 반복: 알림음을 내고, 위젯 표시가 켜져 있고 본 창이 앞이 아니면 위젯을 띄운다.
 // - 위젯에서 온 동작을 changeStatus · 요약 팝업 · 취소 팝업으로 잇는다.
 // 로그인한 동안에만 동작하고, 로그아웃하면 위젯을 숨긴다. 본 창이 없어지면 위젯 창은 Rust(lib.rs)가 닫는다.
 import {
@@ -52,6 +52,8 @@ export function DesktopWidgetProvider({ host, children }: Props) {
   const { settings } = useWidgetSettings();
   const statuses = useMemo(() => widgetStatuses(settings), [settings]);
   const position = settings.position;
+  // 위젯 표시를 끄면 어떤 경우에도 위젯을 띄우지 않는다. 알림음 · 본 창 띠는 그대로다 (T24).
+  const enabled = settings.enabled;
 
   // 위젯을 띄운 상태 (본 창이 앞이 아닐 때 새 주문 · 30초 반복 · 서버 자동 OFF가 켠다). 머리 [×] · 카드 0장이면 꺼진다.
   const [shown, setShown] = useState(false);
@@ -89,9 +91,9 @@ export function DesktopWidgetProvider({ host, children }: Props) {
   }
 
   // 이벤트 · 타이머 안에서 렌더 값을 읽기 위한 사본.
-  const latest = useRef({ orders, changeStatus, host, sound });
+  const latest = useRef({ orders, changeStatus, host, sound, enabled });
   useEffect(() => {
-    latest.current = { orders, changeStatus, host, sound };
+    latest.current = { orders, changeStatus, host, sound, enabled };
   });
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const later = useCallback((fn: () => void, ms: number) => {
@@ -106,8 +108,9 @@ export function DesktopWidgetProvider({ host, children }: Props) {
     return () => all.forEach(clearTimeout);
   }, []);
 
-  /** 본 창이 앞이 아니면 위젯을 띄운다. restorePending이면 닫아 둔 접수대기 카드도 다시 띄운다 (3.2). */
+  /** 위젯 표시가 켜져 있고 본 창이 앞이 아니면 위젯을 띄운다. restorePending이면 닫아 둔 접수대기 카드도 다시 띄운다 (3.2). */
   const reveal = useCallback(async (restorePending: boolean) => {
+    if (!latest.current.enabled) return;
     let front: boolean;
     try {
       front = await latest.current.host.isMainFront();
@@ -146,7 +149,7 @@ export function DesktopWidgetProvider({ host, children }: Props) {
     return off;
   }, [active, onNewOrder, reveal]);
 
-  // 접수대기가 하나라도 있으면 30초마다 소리 + (본 창이 앞이 아니면) 위젯 다시 띄움. 모두 처리하면 멈춘다 (2장).
+  // 접수대기가 하나라도 있으면 30초마다 소리 + (위젯 표시가 켜져 있고 본 창이 앞이 아니면) 위젯 다시 띄움. 모두 처리하면 멈춘다 (2장).
   const hasPending = hasPendingOrder(orders);
   useEffect(() => {
     if (!active || !hasPending) return;
@@ -189,9 +192,9 @@ export function DesktopWidgetProvider({ host, children }: Props) {
       unprinted,
     ],
   );
-  // 로그아웃하면 위젯이 닫힌다 (3.1). 카드가 0장이 되면 "띄운 상태"도 끈다 (3.2): 안 그러면 나중에 카드가 생길 때
+  // 로그아웃하거나 위젯 표시를 끄면 위젯이 바로 닫힌다 (3.1, T24). 카드가 0장이 되면 "띄운 상태"도 끈다 (3.2): 안 그러면 나중에 카드가 생길 때
   // 본 창이 앞인데도 위젯이 떠 버린다. 렌더 중에 고쳐 두면 효과를 거치지 않고 바로 반영된다.
-  if (shown && (!active || !full.visible)) setShown(false);
+  if (shown && (!active || !enabled || !full.visible)) setShown(false);
   if (!active && cancelId) setCancelId(null);
   const view = useMemo(
     () => (active && shown ? { ...full, linkFailed, position } : HIDDEN_VIEW),

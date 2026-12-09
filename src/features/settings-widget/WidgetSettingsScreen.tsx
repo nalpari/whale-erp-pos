@@ -19,6 +19,10 @@ const ROW =
   "flex min-h-11 items-center gap-3 rounded-lg px-2 text-xl select-none";
 const CHECK = "h-7 w-7 shrink-0";
 const SECTION = "flex flex-col gap-1 rounded-2xl bg-white p-4";
+// 위젯 표시를 끄면 위젯에만 쓰이는 칸을 흐리게 막는다 (T24). fieldset disabled라 안쪽 입력 · 버튼이 모두 막힌다.
+const DIMMED = "opacity-40";
+const TOGGLE =
+  "min-h-11 min-w-24 rounded-lg px-4 text-xl font-bold aria-pressed:bg-blue-600 aria-pressed:text-white bg-gray-200 text-gray-800";
 const PREVIEW_BUTTON =
   "min-h-11 rounded-lg bg-gray-800 px-4 text-lg font-bold text-white";
 // 슬라이더: 손잡이를 44px로 키우고 줄은 가늘게 한다 (Chromium · WebKit 공통).
@@ -41,8 +45,9 @@ export function WidgetSettingsScreen() {
     setToastNo((n) => (ok ? n + 1 : 0));
   }
 
+  const off = !settings.enabled;
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-gray-50 p-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto bg-gray-50 px-4 py-2">
       <h2 className="text-2xl font-bold">{T.title}</h2>
       {saveFailed && (
         <p role="alert" className="text-xl text-red-600">
@@ -51,7 +56,10 @@ export function WidgetSettingsScreen() {
       )}
       <div className="grid grid-cols-2 gap-4">
         <div className="flex flex-col gap-3">
-          <fieldset className={SECTION}>
+          <fieldset
+            disabled={off}
+            className={`${SECTION} ${off ? DIMMED : ""}`}
+          >
             <legend className="sr-only">{T.statusTitle}</legend>
             <p className="text-xl font-bold">{T.statusTitle}</p>
             <label className={ROW}>
@@ -78,7 +86,10 @@ export function WidgetSettingsScreen() {
               {T.ready}
             </label>
           </fieldset>
-          <fieldset className={SECTION}>
+          <fieldset
+            disabled={off}
+            className={`${SECTION} ${off ? DIMMED : ""}`}
+          >
             <legend className="sr-only">{T.positionTitle}</legend>
             <p className="text-xl font-bold">{T.positionTitle}</p>
             <div className="grid grid-cols-2">
@@ -136,11 +147,52 @@ export function WidgetSettingsScreen() {
             </div>
           </div>
         </div>
-        <div className={SECTION}>
-          <WidgetPreview
-            position={settings.position}
-            statuses={widgetStatuses(settings)}
-          />
+        {/* 위젯 표시 줄은 막는 fieldset 밖에 둬서 꺼도 다시 켤 수 있다 (T24).
+            지켜야 할 조건: 오른쪽 열(위젯 표시 + 미리보기)은 왼쪽 열보다 높으면 안 된다. 미리보기는 화면 너비에 비례해 커지므로
+            너비를 1024 × 768 때 크기(456px)로 막는다. 넓은 화면에서도 위젯설정이 스크롤 없이 들어가게 하려는 것이다. */}
+        <div className="flex flex-col gap-3">
+          <div className={SECTION}>
+            <div className="flex items-center gap-4">
+              <p id="widget-enabled-title" className="text-xl font-bold">
+                {T.enabledTitle}
+              </p>
+              <div
+                role="group"
+                aria-labelledby="widget-enabled-title"
+                className="flex gap-2"
+              >
+                <button
+                  type="button"
+                  className={TOGGLE}
+                  aria-pressed={settings.enabled}
+                  onClick={() => off && change({ enabled: true })}
+                >
+                  {T.enabledOn}
+                </button>
+                <button
+                  type="button"
+                  className={TOGGLE}
+                  aria-pressed={off}
+                  onClick={() => !off && change({ enabled: false })}
+                >
+                  {T.enabledOff}
+                </button>
+              </div>
+            </div>
+            <p className="text-base text-gray-600">{T.enabledNote}</p>
+          </div>
+          <fieldset
+            disabled={off}
+            className={`${SECTION} flex-1 ${off ? DIMMED : ""}`}
+          >
+            <legend className="sr-only">{T.previewTitle}</legend>
+            <div className="mx-auto w-full max-w-[456px]">
+              <WidgetPreview
+                position={settings.position}
+                statuses={widgetStatuses(settings)}
+              />
+            </div>
+          </fieldset>
         </div>
       </div>
       {toastNo > 0 && (

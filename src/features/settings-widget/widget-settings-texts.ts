@@ -1,6 +1,10 @@
 // 위젯설정 화면 문구. 제목은 화면정의서 p.18 원문, 저장 토스트는 프린터설정과 같다 (Q45).
 export const WIDGET_SETTINGS_TEXTS = {
   title: "바탕화면에 주문 알림 위젯을 표시합니다.",
+  enabledTitle: "위젯 표시",
+  enabledOn: "켜기",
+  enabledOff: "끄기",
+  enabledNote: "끄면 바탕화면 위젯이 뜨지 않고 알림음만 울립니다.",
   statusTitle: "표시할 주문 상태",
   pending: "접수대기",
   pendingLocked: "항상 표시",
