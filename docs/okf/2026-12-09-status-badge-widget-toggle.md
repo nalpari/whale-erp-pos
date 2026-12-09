@@ -3,7 +3,7 @@ type: Task Report
 title: T24 상태 꼬리표 회색조 · 위젯 표시 켜기/끄기
 description: 주문내역 상세 맨 위 상태를 회색 꼬리표로 바꾸고, [위젯설정]에서 바탕화면 위젯을 켜고 끌 수 있게 한다.
 tags: [order-history, settings-widget, desktop-widget]
-status: draft
+status: stable
 generated:
   by: claude-code/claude-opus-5-5
   at: 2026-12-09T10:28:15+09:00
@@ -20,6 +20,9 @@ sources:
   - id: task
     resource: plane:WHALEERPPO-57
     title: "[F-WDGSET] T24. 상태 꼬리표 회색조 · 위젯 표시 켜기/끄기"
+verified:
+  - by: human:yjnoh
+    at: 2026-12-09T11:13:00+09:00
 ---
 
 # 목표
@@ -77,6 +80,7 @@ sources:
 - 2026-12-09T10:47+09:00 사용자 "커밋해"
 - 2026-12-09T11:02+09:00 PR #5 열기 · 작업 요약 댓글. docs/okf/log.md가 main과 충돌해 사용자 승인 뒤 main을 작업 브랜치에 머지(f115549, 두 줄 다 남김)
 - 2026-12-09T11:02+09:00 ④ PR 봇: 지적 2(끄기 · 켜기 사이 늦은 표시, 숨김 전달 실패 재시도 없음) → 블로커 아님, 사용자가 모두 고치기로 함 → 세대 번호로 늦은 reveal 무효, 화면 전달 실패 때 3초 간격 최대 5번 재시도. 지휘 세션 확인(test 916)
+- 2026-12-09T11:13+09:00 머지 `6a9c5ee`(PR #5) · 사용자 화면 확인 뒤 OKF 승인(stable)
 
 [^spec-history]: docs/specs/SPEC-order-history.md 3장
 [^spec-widget]: docs/specs/SPEC-settings-widget.md 11장 F
