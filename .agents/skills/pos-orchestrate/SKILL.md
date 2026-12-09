@@ -12,6 +12,7 @@ The user only gives commands · approvals · "커밋해" in **a single orchestra
 ## Steps
 
 1. **Plan approval**: the orchestrator shows the task plan (files to change, completion criteria, open questions) and gets the user's approval.
+   - **Planning session for large tasks (user decision 2026-12-09)**: a task is large when it replaces a shared layer or touches many features at once (e.g. T15 auto-update, T17 real API); the orchestrator says in its proposal whether it counts a task as large, and the user confirms. For a large task, the orchestrator opens a **planning session** with Orca (`--model claude-opus-5-5`, in the task's worktree, so step 2 comes first). It reads the specs and code and writes `docs/plans/PLAN-<짧은-영어-이름>.md` (in Korean: files and functions to change, test list, order of work, open questions in `A/B + 1/2`). It does not edit code and does not commit. The orchestrator relays its questions to the user, checks the plan, and gets the user's approval; the planning session is then closed (step 8-2 method) and the worker session implements from that plan. Small tasks keep the orchestrator writing the plan itself.
 2. **Worktree**: the orchestrator creates one worktree per task.
    - Location: `~/.whale-smart-pos-worktrees/T<번호>-<짧은-영어-이름>` (e.g. `T00-project-skeleton`)
    - Branch: the naming rule in "Development rules > Branches". Created from `main`.
@@ -60,6 +61,7 @@ Briefs are written in Korean (worker sessions reply to the user's orchestrator i
 
 | Work | Model | How |
 |---|---|---|
+| Planning session (large tasks only, step 1) | **Opus 5.5** | The orchestrator starts it with Orca using `--model claude-opus-5-5` |
 | Implementation · ① self-check | **Sonnet 5.5** | The orchestrator starts it with Orca using `--model claude-sonnet-5-5` (step 3) |
 | ② · ③ reviews | **Opus 5.5** | For each review stage, the orchestrator opens a new session with Orca using `--model claude-opus-5-5` (changed 2026-11-27; earlier this ran as an Opus subagent inside the implementation session). ④ PR bot uses the model in the GitHub workflow (PR-Agent config) |
 | Orchestrator (`pos-boss`) | Opus 5.5 | Planning · verification · documents |

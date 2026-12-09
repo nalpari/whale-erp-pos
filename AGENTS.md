@@ -162,6 +162,7 @@ The user only gives commands · approvals · "커밋해" in a single orchestrato
 | Session | Name | Does |
 |---|---|---|
 | **Orchestrator** | `pos-boss` | Planning · creating worktrees · sending briefs · checking results · asking the user for review · OKF reports · commits · Plane · documents. Never edits code (inside a worktree it writes only `docs/okf/`) |
+| **Planner** | Name chosen by Orca | Large tasks only (2026-12-09 user decision): reads specs · code and writes the plan in `docs/plans/` (Opus 5.5). Does not edit code. Criteria and steps in the `pos-orchestrate` skill step 1 |
 | **Worker** | Name chosen by Orca (e.g. `t11-printer-revision-d3`) | Implements one task, ① self-check, fixes ② · ③ review findings |
 | **Reviewer** | Name chosen by Orca | Opened fresh for each ② · ③ review stage (Opus 5.5). Does not edit code; only reports findings |
 
