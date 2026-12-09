@@ -161,6 +161,9 @@ export const logMessages = {
   widgetFailed: (
     step: "publish" | "bring-front" | "listen" | "present" | "send" | "view",
   ) => `바탕화면 주문 알림 위젯 실패: ${WIDGET_STEP[step]}`,
+  // 다시 시도가 모두 실패해 포기했을 때 (시도마다 남기는 widgetFailed와 구분한다).
+  widgetGaveUp: (step: "publish" | "present" | "view") =>
+    `바탕화면 주문 알림 위젯 포기(다시 시도 끝): ${WIDGET_STEP[step]}`,
   soundLimiterFailed: () => "알림음 리미터 만들기 실패(리미터 없이 재생)",
   ordersClearedIgnored: () =>
     "개발용 주문 전체 삭제 신호를 운영 빌드에서 받아 무시함",

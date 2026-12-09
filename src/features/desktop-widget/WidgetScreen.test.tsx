@@ -8,6 +8,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AUTO_OFF_BANNER } from "../../shared/orders/order-texts";
 import { WidgetScreen } from "./WidgetScreen";
+import { WIDGET_MIN_HEIGHT } from "./widget-position";
 import type { WidgetCardView, WidgetView } from "./widget-protocol";
 
 function card(patch: Partial<WidgetCardView> = {}): WidgetCardView {
@@ -26,14 +27,23 @@ const view = (patch: Partial<WidgetView> = {}): WidgetView => ({
   visible: true,
   autoOffCard: false,
   cards: [card()],
-  moreCount: 0,
+  alertSeq: 0,
+  accepting: true,
   ...patch,
 });
 
-function setup(v: WidgetView) {
+function setup(v: WidgetView, collapsed = false) {
   const onCommand = vi.fn();
-  render(<WidgetScreen view={v} onCommand={onCommand} />);
-  return onCommand;
+  const onCollapsedChange = vi.fn();
+  render(
+    <WidgetScreen
+      view={v}
+      collapsed={collapsed}
+      onCollapsedChange={onCollapsedChange}
+      onCommand={onCommand}
+    />,
+  );
+  return Object.assign(onCommand, { onCollapsedChange });
 }
 
 describe("WidgetScreen", () => {
@@ -129,16 +139,15 @@ describe("WidgetScreen", () => {
     expect(onCommand).toHaveBeenLastCalledWith({ type: "open", orderId: "o1" });
   });
 
-  it("카드 [×] · 머리 [×]", () => {
+  it("카드 [×]. 머리에는 위젯 전체를 닫는 [×]가 없다 (T25)", () => {
     const onCommand = setup(view());
     fireEvent.click(screen.getByRole("button", { name: "이 주문 닫기" }));
     expect(onCommand).toHaveBeenLastCalledWith({
       type: "close-card",
       orderId: "o1",
     });
-    fireEvent.click(screen.getByRole("button", { name: "위젯 닫기" }));
-    expect(onCommand).toHaveBeenLastCalledWith({ type: "close-all" });
-    expect(onCommand).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "위젯 닫기" })).toBeNull();
+    expect(onCommand).toHaveBeenCalledTimes(1);
   });
 
   it("요청 중에는 그 카드 버튼을 막고, 실패 문구를 카드 안에 보인다", () => {
@@ -154,10 +163,115 @@ describe("WidgetScreen", () => {
     );
   });
 
-  it("「+ N건 더 있음」을 누르면 more 동작을 보낸다", () => {
-    const onCommand = setup(view({ moreCount: 3 }));
-    fireEvent.click(screen.getByRole("button", { name: "+ 3건 더 있음" }));
-    expect(onCommand).toHaveBeenCalledWith({ type: "more" });
+  it("카드가 많아도 전부 그리고 「+ N건」 줄은 없다. 목록만 스크롤되고 머리는 그 밖에 있다 (T25)", () => {
+    const many = Array.from({ length: 12 }, (_, i) =>
+      card({ orderId: `o${i}`, pickupNumber: i + 1 }),
+    );
+    setup(view({ cards: many }));
+    expect(screen.getAllByRole("article")).toHaveLength(12);
+    expect(screen.queryByText(/건 더 있음/)).toBeNull();
+    const list = document.querySelector<HTMLElement>("[data-widget-list]")!;
+    expect(list).toHaveClass("overflow-y-auto", "touch-pan-y");
+    expect(list).toContainElement(screen.getAllByRole("article")[0]);
+    const title = screen.getByRole("heading", { name: "새 주문 알림" });
+    expect(list).not.toContainElement(title);
+  });
+
+  it("[접기]를 누르면 접기를 알린다. 버튼은 44px 이상 (T25)", () => {
+    const onCommand = setup(view());
+    const button = screen.getByRole("button", { name: "접기" });
+    expect(button).toHaveClass("min-h-11");
+    fireEvent.click(button);
+    expect(onCommand.onCollapsedChange).toHaveBeenCalledWith(true);
+    expect(onCommand).not.toHaveBeenCalled();
+  });
+
+  it("연결 실패면 접힌 막대에도 빨간 안내가 보이고, 펼친 위젯은 「들어온 주문이 없습니다」 대신 안내만 보인다 (T25 ③ 리뷰)", () => {
+    const collapsed = setup(view({ cards: [], linkFailed: true }), true);
+    expect(screen.getByText("본 화면에서 처리해 주세요")).toHaveClass(
+      "text-red-600",
+    );
+    expect(collapsed).not.toHaveBeenCalled();
+    cleanup();
+    setup(view({ cards: [], linkFailed: true }));
+    expect(screen.queryByText("들어온 주문이 없습니다")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "본 화면에서 처리해 주세요",
+    );
+  });
+
+  it("접힌 막대의 N에서 5초 「완료 취소」 카드는 뺀다 (T25 ③ 리뷰)", () => {
+    setup(
+      view({
+        cards: [
+          card({ orderId: "a", pickupNumber: 1 }),
+          card({
+            orderId: "b",
+            pickupNumber: 2,
+            status: "picked-up",
+            undoExpiresAt: Date.now() + 5000,
+          }),
+        ],
+      }),
+      true,
+    );
+    expect(screen.getByText("1건")).toBeVisible();
+  });
+
+  it("위젯 머리와 접힌 막대에 주문받기 ON(초록) / OFF(빨강)를 보이기만 한다 (T25)", () => {
+    setup(view({ accepting: false }));
+    expect(screen.getByText("주문받기 OFF")).toHaveClass("text-red-600");
+    expect(screen.queryByRole("button", { name: /주문받기/ })).toBeNull();
+    cleanup();
+    setup(view({ accepting: false }), true);
+    expect(screen.getByText("주문받기 OFF")).toHaveClass("text-red-600");
+    cleanup();
+    setup(view({ accepting: true }));
+    expect(screen.getByText("주문받기 ON")).toHaveClass("text-green-700");
+  });
+
+  it("접힌 막대와 0장 펼친 위젯은 같은 높이(WIDGET_MIN_HEIGHT)를 쓰고, [접기]/[펼치기]는 같은 머리 자리에 있다 (T25)", () => {
+    setup(view({ cards: [] }), true);
+    const expand = screen.getByRole("button", { name: "펼치기" });
+    const barRoot = expand.closest("header")!.parentElement!;
+    expect(barRoot.style.height).toBe(`${WIDGET_MIN_HEIGHT}px`);
+    expect(expand.closest("header")).toBe(barRoot.firstElementChild);
+    expect(expand).toHaveClass("min-h-11");
+    cleanup();
+    setup(view({ cards: [] }));
+    const collapse = screen.getByRole("button", { name: "접기" });
+    const openRoot = collapse.closest("header")!.parentElement!;
+    expect(openRoot.style.minHeight).toBe(`${WIDGET_MIN_HEIGHT}px`);
+    expect(collapse.closest("header")).toBe(openRoot.firstElementChild);
+  });
+  it("카드가 0장이면 「들어온 주문이 없습니다」 한 줄을 보인다 (T25)", () => {
+    setup(view({ cards: [] }));
+    expect(screen.getByText("들어온 주문이 없습니다")).toBeVisible();
+    expect(screen.getByRole("button", { name: "접기" })).toBeVisible();
+  });
+
+  it("접힌 막대는 「새 주문 알림 · N건」과 [펼치기]만 보인다. N은 카드 전체 수, 자동 OFF 안내는 뺀다 (T25)", () => {
+    const onCommand = setup(
+      view({
+        autoOffCard: true,
+        cards: [
+          card({ orderId: "a", pickupNumber: 1 }),
+          card({ orderId: "b", pickupNumber: 2, status: "preparing" }),
+          card({ orderId: "c", pickupNumber: 3, status: "ready" }),
+        ],
+      }),
+      true,
+    );
+    expect(screen.getByText("3건")).toBeVisible();
+    expect(screen.queryByRole("article")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    // 막대의 주문받기 표시는 상태(ON/OFF) 하나만 보인다. 자동 OFF 안내 줄은 따로 없다.
+    expect(screen.getByText("주문받기 ON")).toHaveClass("text-green-700");
+    expect(screen.queryByText("주문받기 꺼짐")).toBeNull();
+    const expand = screen.getByRole("button", { name: "펼치기" });
+    expect(expand).toHaveClass("min-h-11");
+    fireEvent.click(expand);
+    expect(onCommand.onCollapsedChange).toHaveBeenCalledWith(false);
   });
 
   it("픽업완료 카드는 [완료 취소(05)]를 보이고 누르면 되돌린다", () => {
@@ -186,23 +300,6 @@ describe("WidgetScreen", () => {
     fireEvent.click(within(alert).getByRole("button"));
     expect(onCommand).toHaveBeenLastCalledWith({ type: "auto-off-close" });
     expect(onCommand).toHaveBeenCalledTimes(2);
-  });
-
-  it("limit보다 많은 카드는 못 그리고 「+ N건」에 더한다 (화면 높이)", () => {
-    const three = [
-      card({ orderId: "a", pickupNumber: 1 }),
-      card({ orderId: "b", pickupNumber: 2 }),
-      card({ orderId: "c", pickupNumber: 3 }),
-    ];
-    render(
-      <WidgetScreen
-        view={view({ cards: three, moreCount: 1 })}
-        limit={2}
-        onCommand={vi.fn()}
-      />,
-    );
-    expect(screen.getAllByRole("article")).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "+ 2건 더 있음" })).toBeVisible();
   });
 
   it("자동 OFF 카드는 주문 카드보다 위에 있다", () => {

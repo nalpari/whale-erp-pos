@@ -1,6 +1,8 @@
 // 위젯 창을 주 모니터 작업 영역(작업표시줄 제외)의 네 모서리 중 하나에 놓는 계산 (T06 스펙 3.1 · 11장 E, 위치 선택은 T10). 기본은 오른쪽 아래.
 export const WIDGET_WIDTH = 340;
 export const WIDGET_MARGIN = 16;
+/** 위젯 창의 최소 높이(논리 px). 접힌 막대와 0장 펼친 위젯이 같은 높이를 써서 접고 펼 때 배경 박스가 들쭉날쭉하지 않게 한다 (T25). */
+export const WIDGET_MIN_HEIGHT = 120;
 
 export interface WorkArea {
   x: number;

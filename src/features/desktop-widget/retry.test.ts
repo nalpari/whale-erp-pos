@@ -67,6 +67,30 @@ describe("startWithRetry", () => {
     expect(onRecovered).not.toHaveBeenCalled();
   });
 
+  it("첫 시도는 startWithRetry 안에서 바로(동기) 부른다", () => {
+    const attempt = vi.fn().mockResolvedValue(() => {});
+    startWithRetry(attempt, { onGiveUp: vi.fn() });
+    expect(attempt).toHaveBeenCalledTimes(1);
+  });
+
+  it("keepTryingMs가 있으면 포기를 한 번 알린 뒤에도 그 간격으로 계속 시도하고, 성공하면 복구를 알린다", async () => {
+    const attempt = vi
+      .fn<() => Promise<() => void>>()
+      .mockRejectedValue(new Error("x"));
+    const onGiveUp = vi.fn();
+    const onRecovered = vi.fn();
+    startWithRetry(attempt, { onGiveUp, onRecovered, keepTryingMs: 30_000 });
+    await tick(WIDGET_RETRY_MS * (WIDGET_RETRY_MAX + 1));
+    expect(onGiveUp).toHaveBeenCalledTimes(1);
+    const before = attempt.mock.calls.length;
+    await tick(30_000);
+    expect(attempt.mock.calls.length).toBe(before + 1);
+    attempt.mockResolvedValue(() => {});
+    await tick(30_000);
+    expect(onRecovered).toHaveBeenCalledTimes(1);
+    expect(onGiveUp).toHaveBeenCalledTimes(1);
+  });
+
   it("attempt가 Promise 없이 바로 던져도 실패로 세고 다시 시도한다", async () => {
     const attempt = vi
       .fn<() => Promise<() => void>>()

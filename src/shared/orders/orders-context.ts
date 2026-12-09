@@ -35,6 +35,8 @@ export interface OrdersContextValue {
   onNewOrder(listener: (order: Order) => void): () => void;
   /** "이 PC에서 접수됨" 신호 (T12 주문서 출력이 쓴다). 서버 성공 뒤에만 낸다. */
   onAccepted(listener: (order: Order) => void): () => void;
+  /** 로그인 · 재시작 뒤 처음 주문 조회가 끝났을 때 한 번 (T25 위젯이 쓴다). 해제 함수를 돌려준다. */
+  onFirstLoaded(listener: () => void): () => void;
 }
 
 export const OrdersContext = createContext<OrdersContextValue | null>(null);

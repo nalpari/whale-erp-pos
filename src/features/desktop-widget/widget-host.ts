@@ -23,8 +23,6 @@ import {
 
 /** 본 창이 쓰는 쪽. */
 export interface WidgetHost {
-  /** 본 창이 앞에 있는지: 초점이 있고 최소화가 아니다 (3.2). */
-  isMainFront(): Promise<boolean>;
   /** 본 창을 되살려(최소화였으면) 맨 앞으로 가져온다. */
   bringMainToFront(): Promise<void>;
   /** 위젯 창이 그릴 화면을 보낸다. */
@@ -53,13 +51,6 @@ export function isWidgetWindow(): boolean {
 export function createTauriWidgetHost(): WidgetHost {
   const win = getCurrentWindow();
   return {
-    isMainFront: async () => {
-      const [focused, minimized] = await Promise.all([
-        win.isFocused(),
-        win.isMinimized(),
-      ]);
-      return focused && !minimized;
-    },
     bringMainToFront: async () => {
       await win.unminimize();
       await win.show();
@@ -138,10 +129,9 @@ export function createTauriWidgetClient(): WidgetClient {
   };
 }
 
-/** 테스트 · 브라우저 개발 모드용. 아무 일도 하지 않고, 본 창은 늘 앞에 있다고 본다. */
+/** 테스트 · 브라우저 개발 모드용. 아무 일도 하지 않는다. */
 export function createNoopWidgetHost(): WidgetHost {
   return {
-    isMainFront: async () => true,
     bringMainToFront: async () => {},
     publish: async () => {},
     onCommand: async () => () => {},

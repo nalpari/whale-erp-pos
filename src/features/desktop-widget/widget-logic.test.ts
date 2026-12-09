@@ -2,9 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Order } from "../../shared/api/orders";
 import {
   buildWidgetView,
-  fitCount,
   hasPendingOrder,
-  limitCards,
   pickWidgetOrders,
   widgetMenu,
 } from "./widget-logic";
@@ -76,15 +74,6 @@ describe("pickWidgetOrders", () => {
   });
 });
 
-describe("limitCards", () => {
-  it("5장까지 보이고 나머지 건수를 센다", () => {
-    const { shown, moreCount } = limitCards([1, 2, 3, 4, 5, 6, 7]);
-    expect(shown).toEqual([1, 2, 3, 4, 5]);
-    expect(moreCount).toBe(2);
-    expect(limitCards([1, 2]).moreCount).toBe(0);
-  });
-});
-
 describe("widgetMenu", () => {
   it("2줄까지 보이고 남은 종류 수를 센다", () => {
     expect(widgetMenu(["a", "b", "c", "d"])).toEqual({
@@ -104,7 +93,6 @@ describe("hasPendingOrder", () => {
 describe("buildWidgetView", () => {
   const base = {
     ...none,
-    shown: true,
     autoOffCard: false,
     inFlight: {},
     failures: {},
@@ -123,18 +111,10 @@ describe("buildWidgetView", () => {
     expect(view.cards[0]).not.toHaveProperty("unprinted");
     expect(view.cards[1]).toMatchObject({ unprinted: true });
   });
-  it("카드가 0장이면 숨긴다. 자동 OFF 카드만 있어도 보인다", () => {
-    expect(buildWidgetView([], base).visible).toBe(false);
-    expect(buildWidgetView([], { ...base, autoOffCard: true }).visible).toBe(
-      true,
-    );
-  });
-  it("띄우지 않은 상태면 카드가 있어도 숨긴다", () => {
-    const view = buildWidgetView([order("a", "pending", 1)], {
-      ...base,
-      shown: false,
-    });
-    expect(view.visible).toBe(false);
+  it("카드가 0장이어도 보인다 (위젯은 늘 떠 있다, T25)", () => {
+    const view = buildWidgetView([], base);
+    expect(view.visible).toBe(true);
+    expect(view.cards).toHaveLength(0);
   });
   it("요청 중 · 실패 문구 · 완료 취소 마감을 카드에 싣고, 고객 정보는 싣지 않는다", () => {
     const view = buildWidgetView(
@@ -154,31 +134,10 @@ describe("buildWidgetView", () => {
     expect(JSON.stringify(view)).not.toContain("홍*동");
     expect(JSON.stringify(view)).not.toContain("1234");
   });
-  it("5장을 넘으면 나머지 건수를 준다", () => {
-    const many = Array.from({ length: 7 }, (_, i) =>
+  it("카드 수에 상한이 없다: 12장이면 12장 모두 보낸다 (T25)", () => {
+    const many = Array.from({ length: 12 }, (_, i) =>
       order(`o${i}`, "pending", i),
     );
-    const view = buildWidgetView(many, base);
-    expect(view.cards).toHaveLength(5);
-    expect(view.moreCount).toBe(2);
-  });
-});
-
-describe("fitCount", () => {
-  // 머리 40 + 위아래 여백 16 = 고정 56. 카드 250px + 간격 8.
-  const heights = [250, 250, 250, 250, 250];
-  const box = 56 + 5 * 258;
-  it("화면에 다 들어가면 전부 보인다", () => {
-    expect(fitCount(heights, box, 2000, false)).toBe(5);
-  });
-  it("1024×768(작업 영역 약 700 - 여백 32)에서는 「+ N건」 자리를 비우고 자른다", () => {
-    expect(fitCount(heights, box, 668, false)).toBe(2);
-  });
-  it("아무리 좁아도 카드는 1장 보인다", () => {
-    expect(fitCount(heights, box, 100, false)).toBe(1);
-  });
-  it("이미 「+ N건」 줄이 있으면 그 자리를 처음부터 뺀다", () => {
-    const withMore = 56 + 5 * 258 + 52;
-    expect(fitCount(heights, withMore, 668, true)).toBe(2);
+    expect(buildWidgetView(many, base).cards).toHaveLength(12);
   });
 });

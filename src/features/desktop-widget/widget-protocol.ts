@@ -29,23 +29,27 @@ export interface WidgetCardView {
 }
 
 export interface WidgetView {
+  /** 로그인해 있고 위젯 표시가 켜진 동안 true. 카드가 0장이어도 true다 (T25). */
   visible: boolean;
-  /** 서버 자동 OFF 안내 카드 (Q54). 카드 장수 셈에 넣지 않는다. */
+  /** 서버 자동 OFF 안내 카드 (Q54). 접힌 막대의 건수 N에 넣지 않는다. */
   autoOffCard: boolean;
   /** 본 창이 위젯의 동작을 못 받는다 (받기 등록이 계속 실패). 위젯이 「본 화면에서 처리해 주세요」를 보인다. */
   linkFailed?: boolean;
   /** 위젯을 놓을 모서리 (환경설정, T10). 없으면 오른쪽 아래. */
   position?: WidgetPosition;
   cards: WidgetCardView[];
-  /** 최대 장수(WIDGET_MAX_CARDS)를 넘어 보내지 않은 카드 수. 위젯 창은 높이 때문에 못 그린 카드를 여기에 더해 「+ N건 더 있음」으로 보인다. */
-  moreCount: number;
+  /** 새 주문 · 30초 반복 알림 · 서버 자동 OFF마다 올라가는 번호. 바뀌면 접힌 위젯이 펼쳐진다 (T25 3.4). */
+  alertSeq: number;
+  /** 본 창이 가진 주문받기 상태. 위젯은 보이기만 하고 켜고 끄지 않는다 (T25). */
+  accepting: boolean;
 }
 
 export const HIDDEN_VIEW: WidgetView = {
   visible: false,
   autoOffCard: false,
   cards: [],
-  moreCount: 0,
+  alertSeq: 0,
+  accepting: false,
 };
 
 export type WidgetCommand =
@@ -56,9 +60,7 @@ export type WidgetCommand =
     }
   | { type: "cancel"; orderId: string }
   | { type: "open"; orderId: string }
-  | { type: "more" }
   | { type: "close-card"; orderId: string }
-  | { type: "close-all" }
   | { type: "auto-off-open" }
   | { type: "auto-off-close" }
   | { type: "ready" };

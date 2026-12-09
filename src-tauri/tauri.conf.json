@@ -32,7 +32,9 @@
         "skipTaskbar": true,
         "focus": false,
         "focusable": false,
-        "resizable": false,
+        "resizable": true,
+        "minWidth": 340,
+        "maxWidth": 340,
         "maximizable": false,
         "minimizable": false
       }
