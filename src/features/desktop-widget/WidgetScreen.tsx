@@ -24,9 +24,9 @@ interface Props {
   /** 작은 막대로 접힌 상태 (T25). */
   collapsed: boolean;
   onCollapsedChange(collapsed: boolean): void;
-  /** 위젯 쪽 연결이 실패했다 (화면 받기 · 동작 보내기). 본 창이 알린 linkFailed와 같이 안내한다. */
+  /** 연결 실패 안내를 보일지 (위젯 쪽 받기 · 보내기 실패 + 본 창이 알린 linkFailed, 닫은 안내는 false). */
   linkFailed?: boolean;
-  /** 있으면 연결 실패 안내 줄에 [닫기]를 둔다 (화면 받기 포기, 회복하면 다시 뜬다). */
+  /** 연결 실패 안내의 [닫기] (펼친 위젯 · 접힌 막대 모두). 안내만 닫는다 (WidgetApp). */
   onCloseFailure?(): void;
   onCommand(command: WidgetCommand): void;
 }
@@ -216,7 +216,8 @@ export function WidgetScreen({
   onCloseFailure,
   onCommand,
 }: Props) {
-  const failed = linkFailed || !!view.linkFailed;
+  // 안내를 보일지는 WidgetApp이 정해 linkFailed로 넘긴다(닫은 안내는 false). view.linkFailed(본 창 쪽 실패)도 거기서 합친다.
+  const failed = linkFailed;
   // 머리(제목 + 주문받기 ON/OFF + 접기/펼치기 버튼)는 접힌 막대와 펼친 위젯이 똑같이 쓴다. 버튼도 같은 자리다.
   const header = (
     <header className="flex items-center justify-between p-2 px-3">
@@ -241,15 +242,29 @@ export function WidgetScreen({
         style={{ height: WIDGET_MIN_HEIGHT }}
       >
         {header}
-        <p
-          className={`px-3 text-lg leading-7 font-bold ${failed ? "text-red-600" : ""}`}
-        >
-          {failed
-            ? WIDGET_TEXTS.useMainWindow
-            : WIDGET_TEXTS.collapsed(
-                view.cards.filter((c) => c.status !== "picked-up").length,
-              )}
-        </p>
+        {failed ? (
+          // 44px 버튼이 들어가도 머리 64 + 44 = 108px라 막대 높이 120을 넘지 않는다.
+          <div role="alert" className="flex items-center gap-2 px-3">
+            <p className="flex-1 text-base leading-6 font-bold text-red-600">
+              {WIDGET_TEXTS.useMainWindow}
+            </p>
+            {onCloseFailure && (
+              <button
+                type="button"
+                onClick={onCloseFailure}
+                className="min-h-11 rounded-lg border border-red-600 px-3 text-base font-bold text-red-600"
+              >
+                {WIDGET_TEXTS.closeFailure}
+              </button>
+            )}
+          </div>
+        ) : (
+          <p className="px-3 text-lg leading-7 font-bold">
+            {WIDGET_TEXTS.collapsed(
+              view.cards.filter((c) => c.status !== "picked-up").length,
+            )}
+          </p>
+        )}
       </div>
     );
   }
@@ -270,7 +285,7 @@ export function WidgetScreen({
             className="flex items-center gap-2 rounded-xl bg-red-600 p-3 text-base font-bold text-white"
           >
             <p className="flex-1">{WIDGET_TEXTS.useMainWindow}</p>
-            {onCloseFailure && linkFailed && (
+            {onCloseFailure && (
               <button
                 type="button"
                 onClick={onCloseFailure}

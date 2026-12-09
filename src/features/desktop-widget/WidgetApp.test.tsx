@@ -451,4 +451,36 @@ describe("WidgetApp", () => {
       spy.mockRestore();
     }
   });
+
+  it("처음 뜰 때 카드가 0장이어도 자동 OFF 안내 카드가 있으면 펼친 채 뜬다 (T25 ④ 봇)", async () => {
+    const { client, push } = fakeClient();
+    render(<WidgetApp client={client} />);
+    await act(async () => {});
+    push({ ...shownView([], 0), autoOffCard: true });
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "펼치기" })).toBeNull();
+  });
+
+  it("본 창 쪽 연결 실패 안내도 [닫기]로 안내만 닫고 위젯은 떠 있다. 새로 실패하면 다시 보인다 (T25 ④ 봇)", async () => {
+    const { client, push } = fakeClient();
+    render(<WidgetApp client={client} />);
+    await act(async () => {});
+    push({ ...shownView([card("a", 1)]), linkFailed: true });
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(client.present).toHaveBeenLastCalledWith(
+      true,
+      expect.any(Number),
+      undefined,
+    );
+    // 같은 실패 상태의 새 화면이 와도 닫은 채다.
+    push({ ...shownView([card("a", 1)], 2), linkFailed: true });
+    expect(screen.queryByRole("alert")).toBeNull();
+    // 실패가 풀렸다가 다시 실패하면 다시 보인다.
+    push(shownView([card("a", 1)], 2));
+    push({ ...shownView([card("a", 1)], 2), linkFailed: true });
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+  });
 });

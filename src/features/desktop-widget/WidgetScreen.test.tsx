@@ -32,12 +32,17 @@ const view = (patch: Partial<WidgetView> = {}): WidgetView => ({
   ...patch,
 });
 
-function setup(v: WidgetView, collapsed = false) {
+function setup(
+  v: WidgetView,
+  collapsed = false,
+  failure: { linkFailed?: boolean; onCloseFailure?(): void } = {},
+) {
   const onCommand = vi.fn();
   const onCollapsedChange = vi.fn();
   render(
     <WidgetScreen
       view={v}
+      {...failure}
       collapsed={collapsed}
       onCollapsedChange={onCollapsedChange}
       onCommand={onCommand}
@@ -187,13 +192,13 @@ describe("WidgetScreen", () => {
   });
 
   it("연결 실패면 접힌 막대에도 빨간 안내가 보이고, 펼친 위젯은 「들어온 주문이 없습니다」 대신 안내만 보인다 (T25 ③ 리뷰)", () => {
-    const collapsed = setup(view({ cards: [], linkFailed: true }), true);
+    const collapsed = setup(view({ cards: [] }), true, { linkFailed: true });
     expect(screen.getByText("본 화면에서 처리해 주세요")).toHaveClass(
       "text-red-600",
     );
     expect(collapsed).not.toHaveBeenCalled();
     cleanup();
-    setup(view({ cards: [], linkFailed: true }));
+    setup(view({ cards: [] }), false, { linkFailed: true });
     expect(screen.queryByText("들어온 주문이 없습니다")).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent(
       "본 화면에서 처리해 주세요",
@@ -244,6 +249,24 @@ describe("WidgetScreen", () => {
     expect(openRoot.style.minHeight).toBe(`${WIDGET_MIN_HEIGHT}px`);
     expect(collapse.closest("header")).toBe(openRoot.firstElementChild);
   });
+  it("연결 실패 안내의 [닫기]는 펼친 위젯과 접힌 막대 모두에 있고 44px 이상이며, 막대 높이는 그대로다 (T25 ④ 봇)", () => {
+    const close = vi.fn();
+    setup(view(), false, { linkFailed: true, onCloseFailure: close });
+    const open = screen.getByRole("button", { name: "닫기" });
+    expect(open).toHaveClass("min-h-11");
+    fireEvent.click(open);
+    expect(close).toHaveBeenCalledTimes(1);
+    cleanup();
+    setup(view(), true, { linkFailed: true, onCloseFailure: close });
+    const bar = screen.getByRole("button", { name: "닫기" });
+    expect(bar).toHaveClass("min-h-11");
+    fireEvent.click(bar);
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(bar.closest("[role=alert]")!.parentElement!.style.height).toBe(
+      `${WIDGET_MIN_HEIGHT}px`,
+    );
+  });
+
   it("카드가 0장이면 「들어온 주문이 없습니다」 한 줄을 보인다 (T25)", () => {
     setup(view({ cards: [] }));
     expect(screen.getByText("들어온 주문이 없습니다")).toBeVisible();
@@ -312,7 +335,7 @@ describe("WidgetScreen", () => {
   });
 
   it("본 창이 알린 연결 실패(linkFailed)도 안내를 보인다", () => {
-    setup(view({ linkFailed: true }));
+    setup(view(), false, { linkFailed: true });
     expect(screen.getByRole("alert")).toHaveTextContent(
       "본 화면에서 처리해 주세요",
     );

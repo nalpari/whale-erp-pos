@@ -18,9 +18,16 @@ export function WidgetApp({ client }: { client: WidgetClient }) {
   const [view, setView] = useState<WidgetView>(HIDDEN_VIEW);
   const [viewFailed, setViewFailed] = useState(false);
   const [sendFailed, setSendFailed] = useState(false);
-  // 연결 실패 안내의 [닫기]를 눌렀다. 본 창이 보낸 화면을 다시 받으면(회복) 풀려 다시 뜬다.
+  // 연결 실패 안내의 [닫기]를 눌렀다. 안내만 닫힌다: 화면 받기 실패(viewFailed)는 보낼 화면이 없어 위젯도 숨고(회복하면 다시 뜸),
+  // 보내기 실패 · 본 창 쪽 실패는 위젯이 늘 떠 있다. 새로 실패하면 안내가 다시 보인다.
   const [failureClosed, setFailureClosed] = useState(false);
-  const linkFailed = (viewFailed || sendFailed) && !failureClosed;
+  const [mainFailed, setMainFailed] = useState(false);
+  if (!!view.linkFailed !== mainFailed) {
+    setMainFailed(!!view.linkFailed);
+    if (view.linkFailed) setFailureClosed(false);
+  }
+  const linkFailed =
+    (viewFailed || sendFailed || !!view.linkFailed) && !failureClosed;
   // 숨김 화면을 받았다는 것은 본 창과 이어져 있다는 뜻이다. 로그아웃 · 위젯 끄기 뒤 지난 전송 실패 표시 때문에 창이 남지 않게 한다.
   if (!view.visible && sendFailed) setSendFailed(false);
   // 접힘은 위젯 창만 아는 모양 상태다. 위젯이 새로 뜰 때(숨었다 다시 뜰 때 포함)는 카드가 없으면 접힌 막대, 있으면 펼쳐서 뜬다.
@@ -32,7 +39,9 @@ export function WidgetApp({ client }: { client: WidgetClient }) {
     setWasVisible(view.visible);
     setSeenSeq(view.alertSeq);
     setCollapsed(
-      view.visible && view.cards.every((c) => c.status === "picked-up"),
+      view.visible &&
+        !view.autoOffCard &&
+        view.cards.every((c) => c.status === "picked-up"),
     );
   } else if (view.alertSeq !== seenSeq) {
     setSeenSeq(view.alertSeq);
@@ -45,10 +54,7 @@ export function WidgetApp({ client }: { client: WidgetClient }) {
     () =>
       startWithRetry(
         async () => {
-          const off = await client.onView((v) => {
-            setView(v);
-            setFailureClosed(false);
-          });
+          const off = await client.onView(setView);
           try {
             // 받을 준비가 된 뒤에 요청해야 본 창이 보낸 화면을 놓치지 않는다.
             await client.send({ type: "ready" });
