@@ -630,6 +630,40 @@ describe("환경설정 반영 (T10)", () => {
     expect(t.view().visible).toBe(true);
   });
 
+  it("본 창이 앞인지 묻는 사이 [끄기] → [켜기]를 하면 늦게 온 답으로 위젯을 띄우지 않는다 (T24 ④ 봇)", async () => {
+    const t = setup(false);
+    await flush();
+    let answer: (front: boolean) => void = () => {};
+    vi.mocked(t.host.isMainFront).mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => (answer = resolve)),
+    );
+    act(() => t.backend.dev.addOrders(1));
+    await flush();
+    expect(t.view().visible).toBe(false); // 아직 답을 기다린다
+    fireEvent.click(screen.getByRole("tab", { name: "환경설정" }));
+    fireEvent.click(screen.getByRole("button", { name: "끄기" }));
+    fireEvent.click(screen.getByRole("button", { name: "켜기" }));
+    await flush();
+    await act(async () => answer(false));
+    await flush();
+    expect(t.view().visible).toBe(false);
+  });
+
+  it("끌 때 위젯 창에 숨김 화면 전달이 실패하면 다시 보내 결국 숨긴다 (T24 ④ 봇)", async () => {
+    const t = setup(false);
+    await flush();
+    act(() => t.backend.dev.addOrders(1));
+    await flush();
+    expect(t.view().visible).toBe(true);
+    vi.mocked(t.host.publish).mockRejectedValueOnce(new Error("전달 실패"));
+    fireEvent.click(screen.getByRole("tab", { name: "환경설정" }));
+    fireEvent.click(screen.getByRole("button", { name: "끄기" }));
+    await flush();
+    expect(t.view().visible).toBe(true); // 첫 전달은 실패했다
+    await advance(WIDGET_RETRY_MS);
+    expect(t.view().visible).toBe(false);
+  });
+
   it("위젯 표시를 끈 동안 자동 OFF가 일어나면 위젯은 안 뜨고 본 창 띠는 보인다 (T24 ② 리뷰)", async () => {
     localStorage.setItem(
       "widgetSettings",

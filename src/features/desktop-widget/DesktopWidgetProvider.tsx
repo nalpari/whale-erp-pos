@@ -108,9 +108,16 @@ export function DesktopWidgetProvider({ host, children }: Props) {
     return () => all.forEach(clearTimeout);
   }, []);
 
+  // 위젯 표시를 끌 때마다 올린다. 끄기 전에 시작한 reveal이 늦게 끝나도 위젯을 띄우지 않게 한다.
+  const revealGen = useRef(0);
+  useEffect(() => {
+    if (!enabled) revealGen.current += 1;
+  }, [enabled]);
+
   /** 위젯 표시가 켜져 있고 본 창이 앞이 아니면 위젯을 띄운다. restorePending이면 닫아 둔 접수대기 카드도 다시 띄운다 (3.2). */
   const reveal = useCallback(async (restorePending: boolean) => {
     if (!latest.current.enabled) return;
+    const gen = revealGen.current;
     let front: boolean;
     try {
       front = await latest.current.host.isMainFront();
@@ -119,7 +126,8 @@ export function DesktopWidgetProvider({ host, children }: Props) {
       void logInfo(logMessages.widgetFailed("present"));
       front = false;
     }
-    if (front) return;
+    // 답을 기다리는 사이 위젯 표시를 껐다면(다시 켰더라도) 이 요청은 무효다 (T24 ④ 봇).
+    if (front || gen !== revealGen.current) return;
     setShown(true);
     if (restorePending) {
       setDismissed((prev) => {
@@ -204,9 +212,19 @@ export function DesktopWidgetProvider({ host, children }: Props) {
   const viewRef = useRef(view);
   useEffect(() => {
     viewRef.current = view;
-    host
-      .publish(view)
-      .catch(() => void logInfo(logMessages.widgetFailed("publish")));
+    // 전달이 실패하면 다시 보낸다. 끈 뒤 숨김 화면이 안 가면 위젯이 남기 때문이다 (T24 ④ 봇).
+    // 화면이 바뀌거나 본 창이 닫히면 이전 재시도는 멈춘다. 횟수 · 간격은 연결 재시도와 같다.
+    return startWithRetry(
+      () =>
+        host.publish(view).then(
+          () => () => {},
+          (e: unknown) => {
+            void logInfo(logMessages.widgetFailed("publish"));
+            throw e;
+          },
+        ),
+      { onGiveUp: () => {} },
+    );
   }, [host, view]);
 
   const showToast = useCallback((message: string) => {
