@@ -2,6 +2,7 @@
 
 ## 2026-12-09
 
+- T25 위젯 스크롤 · 접기/펼치기 보고서 추가 (`2026-12-09-widget-scroll-collapse.md`, status: draft)
 - T24 상태 꼬리표 회색조 · 위젯 표시 켜기/끄기 보고서 추가 · 사용자 승인 (`2026-12-09-status-badge-widget-toggle.md`, status: stable)
 - T23 환경설정 — 주문설정 픽업번호 번호대 보고서 추가 · 사용자 승인 (`2026-12-09-pickup-number-range.md`, status: stable)
 
