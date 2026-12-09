@@ -206,6 +206,8 @@ export const logMessages = {
     minutes: number,
   ) =>
     `주문설정 저장: ${item === "autoCancelMinutes" ? "자동 취소 시간" : "도착 최소 시간"} ${minutes}분`,
+  orderSettingsPickupRangeSaved: (range: { start: number; end: number }) =>
+    `주문설정 저장: 픽업번호 번호대(저장된 값) ${range.start}~${range.end}`,
   // 소개 · 공지 본문은 남기지 않는다 (매장정보 SPEC 7장).
   storeInfoSaved: () => "매장정보 저장",
   storeInfoFailed: (

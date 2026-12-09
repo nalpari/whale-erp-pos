@@ -2,6 +2,7 @@
 // 아래 요청 · 응답 형태와 칸 이름은 모두 가정이다. 백엔드 요청 문서 3.7 · 7장과 맞추고, 협의 뒤 이 파일만 바꾼다.
 // 걸러 세는 일은 서버가 한다고 가정하므로, 모의 구현이 그 일을 흉내 낸다. 화면은 직접 세지 않는다.
 import { addDays, sameDayLastMonth, startOfDay } from "../date-days";
+import { DEFAULT_PICKUP_RANGE } from "./order-settings";
 import {
   isCancelledStatus,
   type Order,
@@ -295,7 +296,8 @@ function pastOrders(today: number): HistoryOrder[] {
             orderId: `hist-${n}-${i}`,
             // 일련번호는 1001부터: 오늘 모의 주문(0001부터)과 번호가 겹치지 않게 한다.
             orderNumber: `${yymmdd}000001${String(1001 + i)}`,
-            pickupNumber: i + 1,
+            // 기본 번호대(900 ~ 999) 안의 번호로 둔다 (SPEC-settings-order 14장).
+            pickupNumber: DEFAULT_PICKUP_RANGE.start + (i % 100),
             status,
             // 환불이 마지막 변경이다 (아래 refundedAt과 같게)
             updatedAt: paidAt + (refunded ? 60 : 15) * 60_000,

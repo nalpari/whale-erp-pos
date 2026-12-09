@@ -24,6 +24,9 @@ import { AppShell } from "../app-shell/AppShell";
 import { AppShellProvider } from "../app-shell/AppShellContext";
 import { PrintFormsProvider } from "./PrintFormsProvider";
 
+// 픽업번호를 #1부터 보던 기존 테스트라, 모의 서버 번호대를 1부터 둔다 (기본 900 ~ 999, SPEC-settings-order 14장).
+const ONE_BASED = { start: 1, end: 9999 };
+
 vi.mock("@tauri-apps/plugin-log", () => ({
   info: async () => {},
   warn: async () => {},
@@ -53,7 +56,10 @@ function renderApp(
   initial: PrinterSettings,
   print: (name: string) => Promise<void> = async () => {},
 ) {
-  const backend = createMockOrderBackend({ delayMs: 0 });
+  const backend = createMockOrderBackend({
+    delayMs: 0,
+    pickupRange: ONE_BASED,
+  });
   const printed: { printerName: string; doc: PrintDocument }[] = [];
   const printerApi: PrinterApi = {
     ...createFakePrinterApi(),

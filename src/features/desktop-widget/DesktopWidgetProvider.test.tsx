@@ -24,6 +24,9 @@ import { DesktopWidgetProvider } from "./DesktopWidgetProvider";
 import type { WidgetHost } from "./widget-host";
 import type { WidgetCommand, WidgetView } from "./widget-protocol";
 
+// 픽업번호를 #1부터 보던 기존 테스트라, 모의 서버 번호대를 1부터 둔다 (기본 900 ~ 999, SPEC-settings-order 14장).
+const ONE_BASED = { start: 1, end: 9999 };
+
 const STORE: Session = {
   accountType: "store",
   store: { id: "s1", code: "ST000001", name: "시험 점포" },
@@ -31,7 +34,10 @@ const STORE: Session = {
 };
 
 function setup(front: boolean, options: { listenFails?: boolean } = {}) {
-  const backend = createMockOrderBackend({ delayMs: 0 });
+  const backend = createMockOrderBackend({
+    delayMs: 0,
+    pickupRange: ONE_BASED,
+  });
   const sound: SoundPlayer = { playNewOrder: vi.fn(), playWarning: vi.fn() };
   const state = { front };
   let handler: ((c: WidgetCommand) => void) | null = null;

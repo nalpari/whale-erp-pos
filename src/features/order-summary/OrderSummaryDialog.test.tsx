@@ -28,6 +28,9 @@ import {
 import { RemakeDialog } from "./RemakeDialog";
 import { CANCEL_TEXTS, REMAKE_TEXTS } from "./summary-texts";
 
+// 픽업번호를 #1부터 보던 기존 테스트라, 모의 서버 번호대를 1부터 둔다 (기본 900 ~ 999, SPEC-settings-order 14장).
+const ONE_BASED = { start: 1, end: 9999 };
+
 const STORE: Session = {
   accountType: "store",
   store: { id: "s1", code: "ST000001", name: "시험 점포" },
@@ -39,7 +42,10 @@ function renderBoard(
     api?: Partial<OrderApi> | ((b: MockOrderBackend) => Partial<OrderApi>);
   } = {},
 ) {
-  const backend = createMockOrderBackend({ delayMs: 0 });
+  const backend = createMockOrderBackend({
+    delayMs: 0,
+    pickupRange: ONE_BASED,
+  });
   const sound = { playNewOrder: vi.fn(), playWarning: vi.fn() };
   const over =
     typeof options.api === "function" ? options.api(backend) : options.api;

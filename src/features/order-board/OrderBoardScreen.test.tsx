@@ -30,6 +30,9 @@ import { AppShellProvider } from "../app-shell/AppShellContext";
 import { BOARD_TEXTS } from "./board-texts";
 import { formatClock } from "./order-board-logic";
 
+// 픽업번호를 #1부터 보던 기존 테스트라, 모의 서버 번호대를 1부터 둔다 (기본 900 ~ 999, SPEC-settings-order 14장).
+const ONE_BASED = { start: 1, end: 9999 };
+
 const STORE: Session = {
   accountType: "store",
   store: { id: "s1", code: "ST000001", name: "시험 점포" },
@@ -45,7 +48,10 @@ function renderBoard(
 ) {
   const backend =
     options.backend ??
-    createMockOrderBackend({ delayMs: options.delayMs ?? 0 });
+    createMockOrderBackend({
+      delayMs: options.delayMs ?? 0,
+      pickupRange: ONE_BASED,
+    });
   const sound = { playNewOrder: vi.fn(), playWarning: vi.fn() };
   const api: OrderApi = { ...backend.api, ...options.api };
   const ui = () => (
@@ -334,7 +340,10 @@ describe("실패 토스트 (2.6, 완료 기준 4)", () => {
 describe("[픽업완료] · [완료 취소] 실패 (2.6 · 2.7)", () => {
   // 지정한 동작만 던지고 나머지는 모의 서버에 맡긴다.
   function renderFailingOn(action: "pickup" | "undo-pickup") {
-    const backend = createMockOrderBackend({ delayMs: 0 });
+    const backend = createMockOrderBackend({
+      delayMs: 0,
+      pickupRange: ONE_BASED,
+    });
     return renderBoard({
       backend,
       api: {
@@ -436,7 +445,10 @@ describe("고객 취소 (2.7, 완료 기준 5)", () => {
   });
 
   it("화면을 열 때 이미 고객취소인 주문에는 배너 · 알림음이 없다", async () => {
-    const backend = createMockOrderBackend({ delayMs: 0 });
+    const backend = createMockOrderBackend({
+      delayMs: 0,
+      pickupRange: ONE_BASED,
+    });
     backend.dev.addOrders(1);
     backend.dev.customerCancels("mock-order-1");
     const { sound } = renderBoard({ backend });
@@ -600,7 +612,10 @@ describe("이전 / 다음 (2.5, 완료 기준 6)", () => {
 describe("주문 50건 (완료 기준 7)", () => {
   it("한꺼번에 들어와도 1초 안에 그려진다 (테스트 환경 기준 참고 값)", async () => {
     vi.useRealTimers();
-    const backend = createMockOrderBackend({ delayMs: 0 });
+    const backend = createMockOrderBackend({
+      delayMs: 0,
+      pickupRange: ONE_BASED,
+    });
     backend.dev.addOrders(50);
     const t0 = performance.now();
     renderBoard({ backend });
