@@ -220,7 +220,7 @@ export function WidgetScreen({
   const failed = linkFailed;
   // 머리(제목 + 주문받기 ON/OFF + 접기/펼치기 버튼)는 접힌 막대와 펼친 위젯이 똑같이 쓴다. 버튼도 같은 자리다.
   const header = (
-    <header className="flex items-center justify-between p-2 px-3">
+    <header className="flex shrink-0 items-center justify-between p-2 px-3">
       <div>
         <h1 className="text-xl font-bold">{WIDGET_TEXTS.title}</h1>
         <AcceptingBadge accepting={view.accepting} />
@@ -277,7 +277,10 @@ export function WidgetScreen({
       {header}
       {/* 안내는 스크롤 목록 밖, 머리 바로 아래에 고정한다. 목록을 내려 보고 있어도 바로 보이고 보던 위치는 그대로다 (T25). */}
       {(failed || view.autoOffCard) && (
-        <div className="flex shrink-0 flex-col gap-2 px-2 pb-2">
+        <div
+          data-widget-fixed
+          className="flex shrink-0 flex-col gap-2 px-2 pb-2"
+        >
           {failed && (
             <div
               role="alert"

@@ -5,7 +5,7 @@ import { logMessages } from "../../shared/log/log-messages";
 import { startWithRetry, WIDGET_VIEW_RETRY_LONG_MS } from "./retry";
 import { WidgetScreen } from "./WidgetScreen";
 import type { WidgetClient } from "./widget-host";
-import { WIDGET_MARGIN } from "./widget-position";
+import { WIDGET_MARGIN, WIDGET_MIN_HEIGHT } from "./widget-position";
 import { HIDDEN_VIEW, type WidgetView } from "./widget-protocol";
 
 /** 위젯이 쓸 수 있는 높이(논리 px). 위젯은 늘 주 모니터에 있으므로 screen.availHeight(작업 영역 높이)로 대신하고 위아래 여백을 뺀다. 못 읽으면(0) 제한하지 않는다. */
@@ -87,11 +87,20 @@ export function WidgetApp({ client }: { client: WidgetClient }) {
   useLayoutEffect(() => {
     const el = box.current;
     let height = el?.offsetHeight ?? 0;
-    const list = el?.querySelector<HTMLElement>("[data-widget-list]");
-    if (el && list) {
+    const root = el?.firstElementChild;
+    const list = root?.querySelector<HTMLElement>("[data-widget-list]");
+    if (root && list) {
+      // 머리 · 고정 안내는 각자 높이, 목록은 내용 전체 높이(scrollHeight)를 더한다. 박스 높이(offsetHeight)는 지금 창 높이에 묶여
+      // (예: 120px 막대에서 자동 OFF로 펼칠 때) 안내 높이가 빠지므로 쓰지 않는다.
+      const natural = Array.from(root.children).reduce(
+        (sum, c) =>
+          sum +
+          (c === list ? list.scrollHeight : (c as HTMLElement).offsetHeight),
+        0,
+      );
       // 올림한다: 소수 높이를 내림해 창이 1px 모자라면 스크롤할 것이 없는데도 스크롤 막대가 생긴다.
       height = Math.min(
-        Math.ceil(el.offsetHeight - list.clientHeight + list.scrollHeight),
+        Math.ceil(Math.max(natural, WIDGET_MIN_HEIGHT)),
         availableHeight(),
       );
     }

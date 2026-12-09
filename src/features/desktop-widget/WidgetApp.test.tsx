@@ -241,40 +241,86 @@ describe("WidgetApp", () => {
     expect(screen.getAllByRole("article")).toHaveLength(1);
   });
 
-  it("높이는 목록 전체 높이에 맞추되 화면 높이(위아래 여백 뺀)에서 멈춘다 (T25)", async () => {
-    const heights = { list: 2000 };
+  // jsdom에는 레이아웃이 없어 요소별 높이를 스텁으로 준다: 머리 64 · 고정 안내(안내 영역) · 목록(scrollHeight)은 따로, 나머지(박스 · 루트)는
+  // 지금 창 높이(120)에 묶인 값이다.
+  function stubHeights(parts: { fixed: number; list: number; avail?: number }) {
     const spy = (prop: "offsetHeight" | "clientHeight" | "scrollHeight") =>
       vi.spyOn(HTMLElement.prototype, prop, "get").mockImplementation(function (
         this: HTMLElement,
       ) {
         const isList = this.hasAttribute("data-widget-list");
-        if (prop === "clientHeight") return isList ? 60 : 0;
-        if (prop === "scrollHeight") return isList ? heights.list : 0;
-        return 120; // 위젯 전체(머리 + 목록이 창에 갇힌 높이)
+        if (prop === "clientHeight") return isList ? 0 : 0;
+        if (prop === "scrollHeight") return isList ? parts.list : 0;
+        if (this.tagName === "HEADER") return 64;
+        if (this.hasAttribute("data-widget-fixed")) return parts.fixed;
+        return 120;
       });
     const spies = [
       spy("offsetHeight"),
       spy("clientHeight"),
       spy("scrollHeight"),
+      vi
+        .spyOn(window.screen, "availHeight", "get")
+        .mockReturnValue(parts.avail ?? 768),
     ];
-    const avail = vi
-      .spyOn(window.screen, "availHeight", "get")
-      .mockReturnValue(768);
+    return () => spies.forEach((s) => s.mockRestore());
+  }
+
+  it("높이는 머리 + 목록 전체 높이에 맞추되 화면 높이(위아래 여백 뺀)에서 멈추고 최소 120이다 (T25)", async () => {
+    const restore = stubHeights({ fixed: 0, list: 2000 });
     try {
       const { client, push } = fakeClient();
       render(<WidgetApp client={client} />);
       await act(async () => {});
       push(shownView([card("a", 1)]));
-      // 자연 높이 120 - 60 + 2000 = 2060이지만 768 - 2 × 16 = 736에서 멈춘다.
+      // 머리 64 + 목록 2000이지만 768 - 2 × 16 = 736에서 멈춘다.
       expect(client.present).toHaveBeenLastCalledWith(true, 736, undefined);
-      heights.list = 100;
-      push(shownView([card("a", 1), card("b", 2)], 2));
-      expect(client.present).toHaveBeenLastCalledWith(true, 160, undefined);
     } finally {
-      [...spies, avail].forEach((s) => s.mockRestore());
+      restore();
+    }
+    const restore2 = stubHeights({ fixed: 0, list: 100 });
+    try {
+      const { client, push } = fakeClient();
+      render(<WidgetApp client={client} />);
+      await act(async () => {});
+      push(shownView([card("a", 1)]));
+      expect(client.present).toHaveBeenLastCalledWith(true, 164, undefined);
+    } finally {
+      restore2();
+    }
+    // 머리 + 목록이 120보다 작으면 최소 120이다.
+    const restore3 = stubHeights({ fixed: 0, list: 20 });
+    try {
+      const { client, push } = fakeClient();
+      render(<WidgetApp client={client} />);
+      await act(async () => {});
+      push(shownView([card("a", 1)]));
+      expect(client.present).toHaveBeenLastCalledWith(true, 120, undefined);
+    } finally {
+      restore3();
     }
   });
 
+  it("120px 막대에서 자동 OFF로 펼쳐질 때 높이는 머리 + 고정 안내 + 목록 합 이상이다 (창 높이에 묶인 박스 높이를 쓰지 않는다, T25 ④ 봇)", async () => {
+    // 막대일 때 창 높이는 120이라 박스(offsetHeight)는 120에 묶인다. 안내 56 + 머리 64 + 목록 60 = 180 > 120.
+    const restore = stubHeights({ fixed: 56, list: 60 });
+    try {
+      const { client, push } = fakeClient();
+      render(<WidgetApp client={client} />);
+      await act(async () => {});
+      push(shownView([], 0));
+      expect(screen.getByText("0건")).toBeVisible(); // 120px 막대
+      push({ ...shownView([], 1), autoOffCard: true });
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+      expect(client.present).toHaveBeenLastCalledWith(
+        true,
+        64 + 56 + 60,
+        undefined,
+      );
+    } finally {
+      restore();
+    }
+  });
   it("동작 보내기 실패 뒤 숨김 화면을 받으면 실패 표시가 풀려 창이 숨는다 (T25 ③ 리뷰)", async () => {
     const { client, push } = fakeClient();
     render(<WidgetApp client={client} />);
