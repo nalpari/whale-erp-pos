@@ -125,6 +125,8 @@ describe("주문설정 화면", () => {
           pickupRange: { start: 900, end: 999 },
         }),
       );
+      // 저장 뒤 다시 읽기까지 끝나야 칸이 풀린다.
+      await waitFor(() => expect(radio(T.autoCancel.label, 10)).toBeEnabled());
       expect(saveButton()).toBeDisabled();
       typeRange(T.pickupRange.start, "300");
       typeRange(T.pickupRange.end, "399");
@@ -431,7 +433,10 @@ describe("주문설정 화면", () => {
       typeRange(T.pickupRange.start, "300");
       typeRange(T.pickupRange.end, "399");
       fireEvent.click(saveButton());
-      await screen.findByText(T.pickupRange.pending({ start: 300, end: 399 }));
+      await screen.findByText(T.saved);
+      expect(
+        screen.getByText(T.pickupRange.pending({ start: 300, end: 399 })),
+      ).toBeInTheDocument();
       expect(save).toHaveBeenLastCalledWith({ start: 300, end: 399 });
       typeRange(T.pickupRange.start, "900");
       typeRange(T.pickupRange.end, "999");
@@ -439,6 +444,51 @@ describe("주문설정 화면", () => {
       await waitFor(() => expect(screen.queryByText(/로 바뀝니다/)).toBeNull());
       expect(save).toHaveBeenLastCalledWith({ start: 900, end: 999 });
       save.mockRestore();
+    });
+
+    it("화면을 연 채 0시가 지나면 다시 읽어 「내일 0시부터」 안내를 갱신하고, 넣는 중인 칸은 그대로 둔다", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 11, 9, 23, 50));
+        const api = createMockOrderSettingsApi({ delayMs: 0 });
+        const load = vi.spyOn(api, "load");
+        render(<OrderSettingsScreen onSavingChange={() => {}} api={api} />);
+        const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+        await tick(0);
+        typeRange(T.pickupRange.start, "300");
+        typeRange(T.pickupRange.end, "399");
+        fireEvent.click(saveButton());
+        await tick(10);
+        expect(screen.getByText(T.saved)).toBeInTheDocument();
+        expect(
+          screen.getByText(T.pickupRange.pending({ start: 300, end: 399 })),
+        ).toBeInTheDocument();
+        // 넣는 중인 값은 0시 다시 읽기에도 남는다.
+        typeRange(T.pickupRange.start, "500");
+        const loadsBefore = load.mock.calls.length;
+
+        await tick(10 * 60_000); // 0시 지남
+        await tick(10);
+        expect(load.mock.calls.length).toBe(loadsBefore + 1);
+        expect(screen.queryByText(/로 바뀝니다/)).toBeNull();
+        expect(field(T.pickupRange.start)).toHaveTextContent("500");
+
+        // 0시 뒤 900 ~ 999로 되돌려 저장하면 내일부터 다시 900 ~ 999다.
+        typeRange(T.pickupRange.start, "900");
+        typeRange(T.pickupRange.end, "999");
+        fireEvent.click(saveButton());
+        await tick(10);
+        expect(
+          screen.getByText(T.pickupRange.pending({ start: 900, end: 999 })),
+        ).toBeInTheDocument();
+
+        // 다음 날 0시에도 다시 읽는다(날마다).
+        await tick(24 * 60 * 60_000);
+        await tick(10);
+        expect(screen.queryByText(/로 바뀝니다/)).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("분 값 저장이 실패해도 넣는 중인 번호대는 지우지 않는다", async () => {
@@ -522,6 +572,37 @@ describe("주문설정 화면", () => {
       else for (const d of before) press(d);
       press("99");
       expect(within(pad).getByRole("status").textContent).toBe(expected);
+    });
+
+    it("키패드 초점: 열면 팝업 안, Tab · Shift+Tab은 안에서만 돌고, 닫으면 연 칸으로 돌아오며, Esc는 취소다", async () => {
+      await mount();
+      const start = field(T.pickupRange.start);
+      start.focus();
+      fireEvent.click(start);
+      const pad = screen.getByRole("dialog", { name: T.pickupRange.start });
+      const buttons = within(pad).getAllByRole("button");
+      const first = buttons[0];
+      const last = buttons[buttons.length - 1];
+      expect(pad).toContainElement(document.activeElement as HTMLElement);
+      expect(document.activeElement).toBe(first);
+      // 맨 앞에서 Shift+Tab → 맨 뒤([확인]), 맨 뒤에서 Tab → 맨 앞
+      fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+      expect(document.activeElement).toBe(last);
+      fireEvent.keyDown(last, { key: "Tab" });
+      expect(document.activeElement).toBe(first);
+
+      fireEvent.click(within(pad).getByRole("button", { name: "3" }));
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(start).toHaveTextContent("900");
+      expect(document.activeElement).toBe(start);
+
+      // [확인]으로 닫아도 연 칸으로 돌아온다.
+      const end = field(T.pickupRange.end);
+      end.focus();
+      fireEvent.click(end);
+      fireEvent.click(screen.getByRole("button", { name: K.confirm }));
+      expect(document.activeElement).toBe(end);
     });
 
     it("키패드 [취소] · 바깥 누르기는 값을 바꾸지 않고 닫는다", async () => {

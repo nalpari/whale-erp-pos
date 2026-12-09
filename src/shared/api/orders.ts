@@ -196,9 +196,10 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
   const nextEventId = () => `mock-event-${++eventSeq}`;
 
   // 가정: 서버는 오늘 번호대 안에서 차례로 매긴다. 취소돼도 그 번호를 되채우지 않고 앞으로만 간다. 끝 다음은 시작이라 한 바퀴 돌면 같은 번호가 다시 나온다 (스펙 14장).
-  function nextPickupNumber(at: number): number {
+  // 발급일은 서버 시계(Date.now())로 정한다: 오늘 번호대를 고르는 시계와 같아야 한다. 정렬용 시각(stamp)은 몰리면 앞서 나가 날을 먼저 넘길 수 있다.
+  function nextPickupNumber(): number {
     const range = orderSettingsApi.current().activePickupRange;
-    const today = startOfDay(at);
+    const today = startOfDay(Date.now());
     if (today !== pickupDay) {
       pickupDay = today;
       lastPickup = null; // 0시 초기화 (잠정, 스펙 14.1 A)
@@ -218,7 +219,7 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
     const order: Order = {
       orderId: `mock-order-${orderSeq}`,
       orderNumber: `261118000001${String(orderSeq).padStart(4, "0")}`,
-      pickupNumber: nextPickupNumber(at),
+      pickupNumber: nextPickupNumber(),
       status: "pending",
       updatedAt: at,
       paidAt: at,

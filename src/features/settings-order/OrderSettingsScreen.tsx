@@ -1,7 +1,8 @@
 // 환경설정 > 주문설정 화면 (SPEC-settings-order). 열 때 서버에서 읽고, 분 값은 바꾸면 바로 서버에 저장한다 (위젯 · 프린터설정과 같은 방식).
 // 픽업번호 번호대는 시작 · 끝이 서로 묶여 있어(시작 < 끝, 100개 이상) 칸마다 바로 저장하지 않고 [저장]을 누를 때 저장한다(한 칸만 바꿔도 된다, 14장).
 // 두 계정 모두 바꿀 수 있다 (스펙 2장). 점포 단위 값이라 이 PC에는 저장하지 않는다.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { addDays, startOfDay } from "../../shared/date-days";
 import {
   ORDER_SETTING_MINUTES,
   pickupRangeError,
@@ -68,6 +69,56 @@ export function OrderSettingsScreen({ api, onSavingChange }: Props) {
   }, [saving]);
   useEffect(() => () => onSavingRef.current(false), []);
 
+  // 서버에서 다시 읽어 저장된 값 · 오늘 번호대를 맞춘다. 넣는 중인 칸(draft)은 건드리지 않는다. 실패하면 fallback을 확인된 값으로 둔다.
+  const reloadServer = useCallback(
+    (fallback: LoadedOrderSettings, done: () => void) => {
+      withTimeout((async () => api.load())()).then(
+        (loaded) => {
+          savedRef.current = loaded;
+          setSettings(loaded);
+          done();
+        },
+        (error: unknown) => {
+          logFailure("load", error);
+          savedRef.current = fallback;
+          setSettings(fallback);
+          done();
+        },
+      );
+    },
+    [api],
+  );
+
+  // 화면을 연 채 로컬 0시가 지나면 서버의 오늘 번호대가 바뀌므로 다시 읽는다(「내일 0시부터」 안내 갱신, 14장).
+  // 다음 0시까지 남은 시간을 Date로 그때그때 계산한다: 절전 · 시계 변경으로 일찍 깨면 남은 만큼 다시 기다린다.
+  const [midnightDue, setMidnightDue] = useState(false);
+  useEffect(() => {
+    let id: ReturnType<typeof setTimeout> | undefined;
+    function arm() {
+      const target = addDays(startOfDay(Date.now()), 1);
+      const wait = () => {
+        const left = target - Date.now();
+        if (left > 0) {
+          id = setTimeout(wait, left);
+          return;
+        }
+        setMidnightDue(true);
+        arm();
+      };
+      wait();
+    }
+    arm();
+    return () => clearTimeout(id);
+  }, []);
+  // 저장 중이면 저장이 끝난 뒤 읽는다. 읽는 동안도 저장 중으로 두어 겹쳐 저장하지 않게 한다.
+  useEffect(() => {
+    const saved = savedRef.current;
+    if (!midnightDue || saving || !saved) return;
+    setMidnightDue(false);
+    setSaving(true);
+    reloadServer(saved, () => setSaving(false));
+  }, [midnightDue, saving, reloadServer]);
+
   useEffect(() => {
     let current = true;
     // async로 감싸, 구현이 Promise 대신 바로 던져도 읽기 실패 길로 간다.
@@ -125,15 +176,17 @@ export function OrderSettingsScreen({ api, onSavingChange }: Props) {
     const payload = { autoCancelMinutes, arrivalMinMinutes, pickupRange };
     withTimeout((async () => api.save(payload))()).then(
       () => {
-        savedRef.current = next;
-        // 토스트와 같은 렌더에서 풀어, 「저장되었습니다」가 보이는데 선택지가 아직 막혀 있는 틈을 없앤다.
-        setSaving(false);
         void logInfo(
           item === "pickupRange"
             ? logMessages.orderSettingsPickupRangeSaved(next.pickupRange)
             : logMessages.orderSettingsSaved(item, next[item]),
         );
-        setToast({ id: Date.now(), message: T.saved });
+        // 저장 응답에는 오늘 번호대가 없어, 서버가 확인한 값으로 「내일 0시부터」 안내를 맞추려 다시 읽는다(실패하면 보낸 값을 둔다).
+        // 토스트와 같은 렌더에서 풀어, 「저장되었습니다」가 보이는데 선택지가 아직 막혀 있는 틈을 없앤다.
+        reloadServer(next, () => {
+          setSaving(false);
+          setToast({ id: Date.now(), message: T.saved });
+        });
       },
       (error: unknown) => {
         logFailure("save", error);
@@ -148,18 +201,7 @@ export function OrderSettingsScreen({ api, onSavingChange }: Props) {
         }
         // 시간 초과면 서버에는 저장됐을 수 있어, 추측으로 되돌리지 않고 다시 읽어 실제 값을 보인다 (13장 F).
         // 다시 읽는 동안에도 저장 중으로 두어 선택지 · 탭 이동을 막는다.
-        withTimeout((async () => api.load())()).then(
-          (loaded) => {
-            savedRef.current = loaded;
-            setSettings(loaded);
-            setSaving(false);
-          },
-          (reloadError: unknown) => {
-            logFailure("load", reloadError);
-            setSettings(savedRef.current);
-            setSaving(false);
-          },
-        );
+        if (saved) reloadServer(saved, () => setSaving(false));
       },
     );
   }

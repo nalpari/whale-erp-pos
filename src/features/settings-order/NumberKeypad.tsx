@@ -1,5 +1,5 @@
 // 숫자 키패드 팝업 (SPEC-settings-order 14장). 매장 PC는 터치 우선이라 운영체제 터치 키보드에 기대지 않고 화면에 띄운다.
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { KEYPAD_TEXTS as K } from "./order-settings-texts";
 
 const MAX_DIGITS = 4;
@@ -29,6 +29,45 @@ export function NumberKeypad({ title, value, onConfirm, onCancel }: Props) {
   const [digits, setDigits] = useState(String(value));
   // 처음 누른 숫자는 지금 값을 새로 쓴다: 900을 300으로 바꾸려고 세 번 지우지 않게 한다.
   const [fresh, setFresh] = useState(true);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  // 열 때 초점을 팝업 안으로 옮기고, 닫히면(확인 · 취소 · 바깥 · Esc) 연 칸 버튼으로 돌린다 (ConfirmDialog와 같은 방식).
+  useEffect(() => {
+    const previous =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    dialogRef.current?.querySelector("button")?.focus();
+    return () => previous?.focus();
+  }, []);
+
+  useEffect(() => {
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") onCancel();
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onCancel]);
+
+  // 열린 동안 Tab · Shift+Tab이 팝업 안 버튼에서만 돈다(뒤 화면의 칸 · 탭으로 빠지지 않게).
+  function trapTab(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "Tab" || !dialogRef.current) return;
+    const buttons = [
+      ...dialogRef.current.querySelectorAll<HTMLButtonElement>(
+        "button:not(:disabled)",
+      ),
+    ];
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    if (!first || !last) return;
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
 
   function press(keys: string) {
     setDigits((v) => typeDigits(v, keys, fresh));
@@ -45,8 +84,10 @@ export function NumberKeypad({ title, value, onConfirm, onCancel }: Props) {
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
+        onKeyDown={trapTab}
         aria-labelledby={titleId}
         className="w-80 rounded-2xl bg-white p-5 shadow-xl"
       >

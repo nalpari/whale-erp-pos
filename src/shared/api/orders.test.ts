@@ -376,7 +376,7 @@ describe("모의 서버", () => {
       }
     });
 
-    it("0시 직전에 몰려 주문 시각이 시계보다 먼저 날을 넘겨도, 번호는 오늘 번호대 밖으로 나가지 않는다", async () => {
+    it("0시 직전에 몰려 주문 시각이 1ms씩 밀려도, 번호는 서버 시계의 날로 매기고 0시 뒤 첫 건은 새 번호대 시작이다", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
         vi.setSystemTime(new Date(2026, 11, 9, 12, 0));
@@ -388,11 +388,10 @@ describe("모의 서버", () => {
           ...backend.orderSettingsApi.current(),
           pickupRange: { start: 900, end: 999 },
         });
-        // 시계는 23:59:59.999에 멈춰 있고, 두 번째 주문 시각은 1ms 밀려 다음 날 0시가 된다.
+        // 시계는 23:59:59.999에 멈춰 있다. 두 번째 주문의 정렬용 시각은 1ms 밀려 다음 날 0시가 되지만, 실제로는 아직 0시 전이다.
         vi.setSystemTime(new Date(2026, 11, 9, 23, 59, 59, 999));
         backend.dev.addOrders(2);
-        expect(await numbers(backend)).toEqual([100, 100]);
-        // 시계도 0시를 넘기면 서버 번호대가 900 ~ 999로 바뀐다. 이어 세던 100 다음(101)이 아니라 시작 번호다.
+        expect(await numbers(backend)).toEqual([100, 101]);
         vi.setSystemTime(new Date(2026, 11, 10, 0, 0, 1));
         backend.dev.addOrders(1);
         expect((await numbers(backend))[2]).toBe(900);
