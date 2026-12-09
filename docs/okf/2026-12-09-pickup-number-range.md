@@ -49,11 +49,12 @@ sources:
 - `docs/test-scenarios/T23-pickup-number-range.md`(새)
 
 # 검증
-- 지휘 세션이 직접 실행(2026-12-09): `pnpm lint` · `pnpm typecheck` · `pnpm format:check` · `pnpm test`(899 통과 · 5 건너뜀) · `pnpm build` 모두 통과. Rust 변경 없음(작업 세션의 cargo fmt · clippy · test 53 통과 보고)
+- 지휘 세션이 직접 실행(2026-12-09): `pnpm lint` · `pnpm typecheck` · `pnpm format:check` · `pnpm test`(901 통과 · 5 건너뜀) · `pnpm build` 모두 통과. Rust 변경 없음(작업 세션의 cargo fmt · clippy · test 53 통과 보고)
 - 1024 × 768: 가장 긴 상태(규칙 안내 + 「내일 0시부터」)에서 본문 scrollHeight 598 = clientHeight 598, 스크롤 없음(여유 0px, 작업 세션 · ② 리뷰가 브라우저로 잼)
 - 0시 전환 · 날짜 경계: 가짜 시계 테스트. 저장 즉시 적용으로 망가뜨리거나 0시 초기화를 빼면 실패하는 것을 ② 리뷰가 확인
 - 실제 창: 사용자 확인 `docs/test-scenarios/T23-pickup-number-range.md`(A1 · A3 · B3 · C1 통과, 주방 출력 정상)
 - ② 리뷰: 블로커 0 · 아님 6 → 5 고침, 1 백엔드 요청으로
+- ④ PR 봇: 지적 3 → 모두 고침(사용자 결정)
 - ③ 리뷰: 블로커 0 · 아님 14 → 10 고침, 1 사용자 결정(A-2) 반영, 3 지휘 세션 문서 정리(스펙 14.1 B · C · D, 다시 쓰지 않음 문구) · 이미 확인(1024 × 768)
 
 # 결정 사항
@@ -81,6 +82,8 @@ sources:
 - 2026-12-09T09:59+09:00 ② 처리 보고 · 지휘 세션 확인(test 894 통과), ③ 리뷰 세션 열기 (pr-review-toolkit:review-pr, Opus 5.5)
 - 2026-12-09T10:07+09:00 ③ 처리 보고 · 지휘 세션 확인(test 899), ③ 11번 사용자 A-2(저장 실패 때 넣던 값 남김) 반영 · 확인
 - 2026-12-09T10:07+09:00 사용자 "커밋해"
+- 2026-12-09T10:13+09:00 PR #4 열기 · 작업 요약 댓글. ④ PR 봇: 지적 3(모의 서버 0시 직전 번호 겹침, 키패드 초점 가두기, 화면을 연 채 0시가 지날 때 안내) → 지휘 세션은 모두 블로커 아님으로 분류, 사용자가 모두 고치기로 함
+- 2026-12-09T10:13+09:00 ④ 처리 보고 · 지휘 세션 확인(test 901): 발급일을 서버 시계로, 키패드 초점 가두기 · Esc, 0시 · 저장 성공 뒤 다시 읽기(「저장되었습니다」는 다시 읽은 뒤). 스펙 14장에 0시 갱신 반영
 
 [^answers]: docs/tasks/planner-answers.md 「픽업번호 번호대」
 [^spec]: docs/specs/SPEC-settings-order.md 14장
