@@ -2,7 +2,7 @@
 
 ## 2026-12-09
 
-- T23 환경설정 — 주문설정 픽업번호 번호대 보고서 추가 (`2026-12-09-pickup-number-range.md`, status: draft)
+- T23 환경설정 — 주문설정 픽업번호 번호대 보고서 추가 · 사용자 승인 (`2026-12-09-pickup-number-range.md`, status: stable)
 
 ## 2026-11-27
 

@@ -3,7 +3,7 @@ type: Task Report
 title: T23 환경설정 — 주문설정 픽업번호 번호대
 description: 점포가 [주문설정]에서 픽업번호 번호대(시작 ~ 끝)를 정하고, 모의 서버가 그 번호대 안에서 번호를 매기게 한다.
 tags: [settings-order, pickup-number, mock-server]
-status: draft
+status: stable
 generated:
   by: claude-code/claude-opus-5-5
   at: 2026-12-09T09:34:18+09:00
@@ -17,6 +17,9 @@ sources:
   - id: task
     resource: plane:WHALEERPPO-56
     title: "[F-ACPTOG] T23. 환경설정 — 주문설정 픽업번호 번호대"
+verified:
+  - by: human:yjnoh
+    at: 2026-12-09T10:24:00+09:00
 ---
 
 # 목표
@@ -86,6 +89,7 @@ sources:
 - 2026-12-09T10:13+09:00 ④ 처리 보고 · 지휘 세션 확인(test 901): 발급일을 서버 시계로, 키패드 초점 가두기 · Esc, 0시 · 저장 성공 뒤 다시 읽기(「저장되었습니다」는 다시 읽은 뒤). 스펙 14장에 0시 갱신 반영
 - 2026-12-09T10:19+09:00 ④ PR 봇 재실행: 지난 3개 해결, 새 지적 3(0시 다시 읽기 실패 재시도, 모의 서버 발급 시각 두 번 읽기, 저장 전 안내) → 모두 블로커 아님, 사용자가 모두 고치기로 함(재시도 간격 30초)
 - 2026-12-09T10:19+09:00 처리 보고 · 지휘 세션 확인(test 904)
+- 2026-12-09T10:24+09:00 머지 `7541c10`(PR #4) · 사용자 확인 뒤 OKF 승인(stable)
 
 [^answers]: docs/tasks/planner-answers.md 「픽업번호 번호대」
 [^spec]: docs/specs/SPEC-settings-order.md 14장
