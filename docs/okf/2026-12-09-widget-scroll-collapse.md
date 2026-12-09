@@ -3,7 +3,7 @@ type: Task Report
 title: T25 위젯 스크롤 · 접기/펼치기
 description: 바탕화면 주문 알림 위젯의 카드 상한을 없애 스크롤로 전부 보이게 하고, 위젯을 막대로 접고 펼 수 있게 한다.
 tags: [desktop-widget, ui]
-status: draft
+status: stable
 generated:
   by: claude-code/claude-opus-5-5
   at: 2026-12-09T17:34:00+09:00
@@ -14,6 +14,9 @@ sources:
   - id: task
     resource: plane:WHALEERPPO-58
     title: "[F-WDGPOP] T25. 위젯 스크롤 · 접기/펼치기"
+verified:
+  - by: human:yjnoh
+    at: 2026-12-09T18:02:44+09:00
 ---
 
 # 목표
@@ -99,5 +102,7 @@ sources:
 - 2026-12-09T17:50+09:00 작업 세션 재리뷰 2건 처리(1은 코드가 이미 그 뜻이라 주석 · 스펙만, 2는 안내를 목록 밖 고정 영역으로), ① 전체 통과(test 935) → pos-boss 재실행 확인(build 포함) → 사용자 "커밋해" → 커밋 · 푸시, `/review` 재실행
 - 2026-12-09T17:56+09:00 ④ 봇 재실행: 앞 2건 RESOLVED, 새 지적 「안내 잘림」(막대 120px에서 자동 OFF로 펼칠 때 고정 안내 높이가 빠짐) → pos-boss 블로커로 분류(자동 OFF는 대개 카드 0장일 때 남) → 사용자 A-1 + "끝나면 커밋하고 머지까지" → 작업 세션 재현(요청 164 vs 필요 220, 56px 모자람) · 고침(요소별 높이 합) · ① 통과(test 936) → pos-boss 재실행 확인 → 커밋 · 푸시, `/review` 재실행
 - 2026-12-09T17:58+09:00 ④ 봇 재실행: 「안내 잘림」 RESOLVED, 새 지적 3건(창 최소 높이 · 실패 경로별 닫힘 · 복구 조기 판정) 모두 블로커 아님 → 사용자 지시("끝나면 커밋하고 머지까지")대로 코멘트로 남기고 남은 일에 기록, 머지 진행
+- 2026-12-09T18:02+09:00 PR #6 머지 `167f1d9` · main 푸시, main에서 Windows 테스트 설치 파일 빌드
+- 2026-12-09T18:02+09:00 사용자 보고서 승인(A-1) → stable, 세션 4개 종료 · 워크트리 · 브랜치 삭제, Plane WHALEERPPO-58 Done, spec-store 동기화(S-WPSHOW · F-WDGPOP · PL-PSNTFY · S-WSSETT · DC-SPWDGT · DC-SPWSET)
 
 [^spec]: docs/specs/SPEC-desktop-widget.md 3.3 (Q31)
