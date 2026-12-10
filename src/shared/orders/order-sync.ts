@@ -449,8 +449,9 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
       if (disposed) return;
       recordSuccess("heartbeat");
       const offset = readServerOffset(response?.serverTime);
-      // 왕복 지연으로 몇 ms씩 흔들리는 값까지 반영하면 15초마다 앱 전체를 다시 그린다.
-      if (Math.abs(offset - serverTimeOffset) >= OFFSET_STEP_MS) {
+      // 왕복 지연으로 몇 ms씩 흔들리는 값까지 반영하면 15초마다 앱 전체를 다시 그린다. 이상한 응답이면 작은 차이도 바로 0으로 되돌린다.
+      const step = serverTimeIgnored ? 1 : OFFSET_STEP_MS;
+      if (Math.abs(offset - serverTimeOffset) >= step) {
         serverTimeOffset = offset;
         deps.setServerTimeOffset(offset);
       }

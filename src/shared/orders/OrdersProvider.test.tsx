@@ -1608,6 +1608,16 @@ describe("서버 시각 차이 (T26)", () => {
     expect(ignored()[1]).toBe("서버 시각 무시(PC 시계 사용): 값 없음");
   });
 
+  it("이상한 응답이면 차이가 1초 미만이어도 바로 0으로 되돌린다", async () => {
+    const beat = await setupAhead();
+    beat.mockImplementation(async () => ({ serverTime: Date.now() + 500 }));
+    await advance(HEARTBEAT_MS);
+    expect(orders.serverTimeOffset).toBe(500);
+    beat.mockResolvedValue({});
+    await advance(HEARTBEAT_MS);
+    expect(orders.serverTimeOffset).toBe(0);
+  });
+
   it("모의 서버는 연결 신호에 자기 시각을 싣는다", async () => {
     const backend = createMockOrderBackend({ delayMs: 0 });
     expect(await backend.api.sendHeartbeat()).toEqual({
