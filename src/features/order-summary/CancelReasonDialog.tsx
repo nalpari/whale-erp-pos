@@ -1,6 +1,7 @@
 // 주문취소 사유 팝업 (SPEC-order-summary 3장). orderId와 콜백만 받고 useOrders()로 요청하므로, OrdersProvider 안이면 T06 위젯에서도 쓸 수 있다.
 // 사유 원문(직접 입력은 개인정보가 섞일 수 있다)은 로그에 남기지 않는다: 이 파일은 로그를 부르지 않는다.
 import { useEffect, useId, useRef, useState } from "react";
+import type { Order } from "../../shared/api/orders";
 import { ORDER_MESSAGES } from "../../shared/orders/order-texts";
 import { useOrders } from "../../shared/orders/orders-context";
 import { CANCEL_TEXTS } from "./summary-texts";
@@ -13,6 +14,8 @@ import {
 
 interface Props {
   orderId: string;
+  /** 실시간 목록에 없는 주문일 때 쓸 주문 (주문내역 상세). */
+  order?: Order;
   /** [닫기] · Esc. 아무것도 취소하지 않고 돌아간다. */
   onBack(): void;
   /** 서버가 취소를 받아 줬다. 부르는 쪽이 자기 팝업도 닫는다. */
@@ -27,6 +30,7 @@ interface Props {
 
 export function CancelReasonDialog({
   orderId,
+  order,
   onBack,
   onCancelled,
   onError,
@@ -66,7 +70,7 @@ export function CancelReasonDialog({
     onRequest?.(orderId);
     let result: Awaited<ReturnType<typeof changeStatus>>;
     try {
-      result = await changeStatus(orderId, "cancel", reason);
+      result = await changeStatus(orderId, "cancel", reason, order);
     } catch {
       // changeStatus는 던지지 않는 계약이지만, 던지면 버튼이 굳어 팝업에 갇히므로 실패로 보이고 풀어 준다. 사유는 남긴다.
       setPending(false);

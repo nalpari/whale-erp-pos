@@ -1470,3 +1470,206 @@ describe("재제조 (T21, SPEC-remake 4 · 5장)", () => {
     expect(logs.join("\n")).not.toContain(REASON.text);
   });
 });
+
+describe("서버 시각 차이 (T26)", () => {
+  it("연결 신호 응답의 서버 시각으로 차이를 기억하고, 받을 때마다 새로 쓴다", async () => {
+    const backend = createMockOrderBackend({ delayMs: 0 });
+    const beat = vi
+      .spyOn(backend.api, "sendHeartbeat")
+      .mockImplementation(async () => ({ serverTime: Date.now() + 300_000 }));
+    await setup({ backend });
+    expect(orders.serverTimeOffset).toBe(0); // 첫 신호 전에는 PC 시계
+    await advance(HEARTBEAT_MS);
+    expect(orders.serverTimeOffset).toBe(300_000);
+    beat.mockImplementation(async () => ({ serverTime: Date.now() - 1000 }));
+    await advance(HEARTBEAT_MS);
+    expect(orders.serverTimeOffset).toBe(-1000);
+  });
+
+  it.each([
+    ["응답 없음", undefined],
+    ["시각 칸 없음", {}],
+    ["숫자 아님", { serverTime: "2026-12-10" }],
+    ["NaN", { serverTime: NaN }],
+  ])("%s이면 차이를 0으로 둔다", async (_name, response) => {
+    const backend = createMockOrderBackend({ delayMs: 0 });
+    const beat = vi
+      .spyOn(backend.api, "sendHeartbeat")
+      .mockImplementation(async () => ({ serverTime: Date.now() + 300_000 }));
+    await setup({ backend });
+    await advance(HEARTBEAT_MS);
+    beat.mockResolvedValue(response as never);
+    await advance(HEARTBEAT_MS);
+    expect(orders.serverTimeOffset).toBe(0);
+  });
+
+  it("연결 신호가 실패하면 마지막 차이를 계속 쓴다", async () => {
+    const backend = createMockOrderBackend({ delayMs: 0 });
+    const beat = vi
+      .spyOn(backend.api, "sendHeartbeat")
+      .mockImplementation(async () => ({ serverTime: Date.now() + 300_000 }));
+    await setup({ backend });
+    await advance(HEARTBEAT_MS);
+    beat.mockRejectedValue(new Error("끊김"));
+    await advance(HEARTBEAT_MS);
+    expect(orders.serverTimeOffset).toBe(300_000);
+  });
+
+  /** 연결 신호가 PC보다 5분 앞선 서버 시각을 주도록 하고, 첫 신호까지 보낸다. */
+  async function setupAhead() {
+    const backend = createMockOrderBackend({ delayMs: 0 });
+    const beat = vi
+      .spyOn(backend.api, "sendHeartbeat")
+      .mockImplementation(async () => ({ serverTime: Date.now() + 300_000 }));
+    await setup({ backend });
+    await advance(HEARTBEAT_MS);
+    return beat;
+  }
+
+  it("차이가 1초 미만으로만 달라지면 context 값을 그대로 둔다 (15초마다 다시 그리지 않게)", async () => {
+    const beat = await setupAhead();
+    beat.mockImplementation(async () => ({ serverTime: Date.now() + 300_999 }));
+    await advance(HEARTBEAT_MS);
+    expect(orders.serverTimeOffset).toBe(300_000);
+    beat.mockImplementation(async () => ({ serverTime: Date.now() + 301_000 }));
+    await advance(HEARTBEAT_MS);
+    expect(orders.serverTimeOffset).toBe(301_000);
+  });
+
+  it("로그아웃하면 차이를 0으로 되돌린다", async () => {
+    await setupAhead();
+    act(() => shell.actions.openDialog("logout"));
+    await act(async () => shell.actions.confirmDialog());
+    await flush();
+    expect(orders.serverTimeOffset).toBe(0);
+  });
+
+  it("서버 시각이 이상해도 신호는 성공이라 실패 횟수를 지운다", async () => {
+    const beat = await setupAhead();
+    beat.mockRejectedValueOnce(new Error("끊김"));
+    await advance(HEARTBEAT_MS);
+    beat.mockResolvedValueOnce({});
+    await advance(HEARTBEAT_MS);
+    beat.mockRejectedValueOnce(new Error("끊김"));
+    await advance(HEARTBEAT_MS);
+    expect(orders.connection).toBe("connected");
+  });
+
+  it("두 번 실패해 끊겼다 다시 연결돼도 마지막 차이를 계속 쓴다", async () => {
+    const beat = await setupAhead();
+    beat.mockRejectedValue(new Error("끊김"));
+    await advance(HEARTBEAT_MS * 2);
+    expect(orders.connection).toBe("reconnecting");
+    await advance(1000);
+    expect(orders.connection).toBe("connected");
+    expect(orders.serverTimeOffset).toBe(300_000);
+  });
+
+  const HOUR = 3_600_000;
+  it.each([
+    ["초 단위 값", () => Math.floor(Date.now() / 1000)],
+    ["음수", () => -Date.now()],
+    ["0", () => 0],
+    ["13시간 앞", () => Date.now() + 13 * HOUR],
+    ["13시간 뒤", () => Date.now() - 13 * HOUR],
+  ])("%s이면 쓰지 않고 차이를 0으로 둔다", async (_name, serverTime) => {
+    const beat = await setupAhead();
+    beat.mockImplementation(async () => ({ serverTime: serverTime() }));
+    await advance(HEARTBEAT_MS);
+    expect(orders.serverTimeOffset).toBe(0);
+  });
+
+  it.each([11, -11, 12])("%i시간 차이는 쓴다", async (hours) => {
+    const beat = await setupAhead();
+    beat.mockImplementation(async () => ({
+      serverTime: Date.now() + hours * HOUR,
+    }));
+    await advance(HEARTBEAT_MS);
+    expect(orders.serverTimeOffset).toBe(hours * HOUR);
+  });
+
+  it("이상한 값은 정상에서 이상으로 바뀔 때만 로그를 한 번 남긴다", async () => {
+    const log = await import("../log/log");
+    const logs: string[] = [];
+    vi.spyOn(log, "logInfo").mockImplementation(async (m: string) => {
+      logs.push(m);
+    });
+    const ignored = () => logs.filter((m) => m.startsWith("서버 시각 무시"));
+    const beat = await setupAhead();
+    const bad = async () => ({ serverTime: Date.now() + 13 * HOUR });
+    beat.mockImplementation(bad);
+    await advance(HEARTBEAT_MS * 3);
+    expect(ignored()).toEqual(["서버 시각 무시(PC 시계 사용): 차이 46800초"]);
+    beat.mockImplementation(async () => ({ serverTime: Date.now() }));
+    await advance(HEARTBEAT_MS);
+    beat.mockImplementation(async () => ({}));
+    await advance(HEARTBEAT_MS * 2);
+    expect(ignored()).toHaveLength(2);
+    expect(ignored()[1]).toBe("서버 시각 무시(PC 시계 사용): 값 없음");
+  });
+
+  it("이상한 응답이면 차이가 1초 미만이어도 바로 0으로 되돌린다", async () => {
+    const beat = await setupAhead();
+    beat.mockImplementation(async () => ({ serverTime: Date.now() + 500 }));
+    await advance(HEARTBEAT_MS);
+    expect(orders.serverTimeOffset).toBe(500);
+    beat.mockResolvedValue({});
+    await advance(HEARTBEAT_MS);
+    expect(orders.serverTimeOffset).toBe(0);
+  });
+
+  it("저장한 차이가 1ms보다 작아도 이상한 응답이면 0으로 되돌린다", async () => {
+    const beat = await setupAhead();
+    beat.mockImplementation(async () => ({ serverTime: Date.now() + 0.5 }));
+    await advance(HEARTBEAT_MS);
+    expect(orders.serverTimeOffset).toBe(0.5);
+    beat.mockResolvedValue({});
+    await advance(HEARTBEAT_MS);
+    expect(orders.serverTimeOffset).toBe(0);
+  });
+
+  it("목록에 없는 주문은 넘겨준 주문으로 요청하되 응답을 목록에 새로 넣지 않는다", async () => {
+    const backend = createMockOrderBackend({ delayMs: 0 });
+    backend.dev.addOrders(1);
+    const [order] = await backend.api.fetchOrders();
+    for (const action of ["accept", "complete"] as const) {
+      await backend.api.changeStatus({
+        orderId: order.orderId,
+        action,
+        idempotencyKey: action,
+      });
+    }
+    const [ready] = await backend.api.fetchOrders();
+    vi.spyOn(backend.api, "fetchOrders").mockResolvedValue([]);
+    const request = vi.spyOn(backend.api, "requestRemake");
+    await setup({ backend });
+    expect(orders.orders).toHaveLength(0);
+    const reason = { text: "이물질", fault: "store" as const, reasonNo: 3 };
+    const items = [{ itemIndex: 0, quantity: 1 }];
+    // 스냅샷이 없거나 다른 주문이면 지금처럼 보내지 않는다.
+    await act(async () => {
+      expect(await orders.remake(ready.orderId, reason, items)).toEqual({
+        ok: false,
+        reason: "not-allowed",
+      });
+      await orders.remake(ready.orderId, reason, items, {
+        ...ready,
+        orderId: "other",
+      });
+    });
+    expect(request).not.toHaveBeenCalled();
+    await act(async () => {
+      expect(
+        (await orders.remake(ready.orderId, reason, items, ready)).ok,
+      ).toBe(true);
+    });
+    expect(orders.orders).toHaveLength(0);
+  });
+
+  it("모의 서버는 연결 신호에 자기 시각을 싣는다", async () => {
+    const backend = createMockOrderBackend({ delayMs: 0 });
+    expect(await backend.api.sendHeartbeat()).toEqual({
+      serverTime: Date.now(),
+    });
+  });
+});

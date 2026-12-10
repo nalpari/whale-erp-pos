@@ -75,6 +75,7 @@ export function OrdersProvider({
   }, []);
 
   const [connection, setConnection] = useState<ConnectionState>("connected");
+  const [serverTimeOffset, setServerTimeOffset] = useState(0);
   const syncRef = useRef<OrderSync | null>(null);
   const newOrderListeners = useRef(new Set<(order: Order) => void>());
   const acceptedListeners = useRef(new Set<(order: Order) => void>());
@@ -95,6 +96,7 @@ export function OrdersProvider({
       getState: () => stateRef.current,
       commit,
       setConnection,
+      setServerTimeOffset,
       applyServerAccepting: (accepting, autoOff) =>
         applyAcceptingRef.current(accepting, autoOff),
       onNewOrder: (order) => notify(newOrderListeners.current, order),
@@ -109,6 +111,7 @@ export function OrdersProvider({
       // 로그아웃하면 목록을 비운다. 다음 로그인은 다른 점포일 수 있다.
       commit({ type: "reset" });
       setConnection("connected");
+      setServerTimeOffset(0);
     };
   }, [active, orderApi, orderFeed, storeStatusApi, sound, commit]);
 
@@ -125,21 +128,23 @@ export function OrdersProvider({
       orders,
       pendingOrderCount: countPendingOrders(state),
       connection,
+      serverTimeOffset,
       sound,
       inFlight: state.inFlight,
-      changeStatus: ((orderId, action, reason) =>
+      changeStatus: ((orderId, action, reason, snapshot) =>
         syncRef.current
           ? syncRef.current.changeStatus(
               orderId,
               action as "cancel",
               reason as string,
+              snapshot,
             )
           : Promise.resolve({
               ok: false,
               reason: "not-allowed",
             } satisfies StatusOutcome)) as ChangeStatus,
-      remake: (orderId, reason, items) =>
-        syncRef.current?.remake(orderId, reason, items) ??
+      remake: (orderId, reason, items, snapshot) =>
+        syncRef.current?.remake(orderId, reason, items, snapshot) ??
         Promise.resolve({ ok: false, reason: "not-allowed" } as const),
       refresh: () => syncRef.current?.refresh() ?? Promise.resolve(false),
       pickedUpAt: (orderId) => state.pickedUpAt[orderId],
@@ -156,7 +161,7 @@ export function OrdersProvider({
         return () => firstLoadedListeners.current.delete(listener);
       },
     }),
-    [orders, state, connection, sound],
+    [orders, state, connection, serverTimeOffset, sound],
   );
 
   return (

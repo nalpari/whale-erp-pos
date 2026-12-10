@@ -149,6 +149,9 @@ export const logMessages = {
     result: RemakeLogResult,
   ) =>
     `재제조 요청: ${orderId}, ${pick(REMAKE_FAULT, fault)}, 사유 ${reasonNo}, 메뉴 ${menu.lines}줄 ${menu.total}개, ${pick(REMAKE_RESULT, result)}`,
+  /** 연결 신호의 서버 시각을 못 쓴다 (T26). 시각 값이 아니라 PC와의 차이만 남긴다. */
+  serverTimeIgnored: (diffMs: number | null) =>
+    `서버 시각 무시(PC 시계 사용): ${diffMs === null ? "값 없음" : `차이 ${Math.round(diffMs / 1000)}초`}`,
   syncRequestFailed: (kind: SyncRequestKind, timedOut: boolean) =>
     `${pick(SYNC_REQUEST, kind)} 요청 ${timedOut ? "시간 초과" : "실패"}`,
   listenerFailed: (orderId: string) => `주문 신호 처리 중 오류: ${orderId}`,

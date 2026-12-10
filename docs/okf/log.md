@@ -1,5 +1,9 @@
 # 작업 보고서 변경 이력
 
+## 2026-12-10
+
+- T26 픽업완료 뒤 30분 취소 · 재제조 기한 보고서 추가 (`2026-12-10-cancel-window-30m.md`, status: draft)
+
 ## 2026-12-09
 
 - T25 위젯 스크롤 · 접기/펼치기 보고서 추가 · 사용자 승인 (`2026-12-09-widget-scroll-collapse.md`, status: stable)

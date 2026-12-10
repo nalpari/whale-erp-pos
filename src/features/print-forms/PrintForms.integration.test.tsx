@@ -354,7 +354,7 @@ describe("재제조 주문서 (T21)", () => {
     ).toBeInTheDocument();
   });
 
-  it("주문내역 상세에서 오늘 픽업완료를 재제조해도 「주문서」 프린터로 나간다 (리뷰 ③)", async () => {
+  it("주문내역 상세에서 방금 픽업완료한 주문을 재제조해도 「주문서」 프린터로 나간다 (리뷰 ③)", async () => {
     const app = renderApp(settings(slot("A")));
     await acceptFirst(app);
     await press(card(1));

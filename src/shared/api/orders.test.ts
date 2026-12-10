@@ -95,7 +95,7 @@ describe("모의 서버", () => {
     expect(r2.kind).toBe("customer-cancelled");
   });
 
-  it("제조완료 · 오늘 픽업완료는 취소되고, 결제가 오늘 0시 전인 픽업완료는 too-late로 거절한다 (T18, 가정)", async () => {
+  it("제조완료와 픽업완료 30분 안은 취소되고, 30분이 지난 픽업완료는 too-late로 거절한다 (T26, 가정)", async () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date(2026, 10, 25, 23, 50));
@@ -117,13 +117,15 @@ describe("모의 서버", () => {
         });
         await send(i, "complete");
       }
+      vi.setSystemTime(new Date(2026, 10, 26, 0, 10)); // 23:50 결제, 0:10 픽업
+      await send(2, "pickup"); // 먼저 보낸 쪽의 픽업 시각이 정확히 0:10이다 (뒤는 1ms 밀린다)
       await send(1, "pickup");
-      await send(2, "pickup");
 
+      vi.setSystemTime(new Date(2026, 10, 26, 0, 39));
       expect((await send(0, "cancel")).kind).toBe("ok"); // 제조완료
-      expect((await send(1, "cancel")).kind).toBe("ok"); // 결제한 날 픽업완료
+      expect((await send(1, "cancel")).kind).toBe("ok"); // 픽업완료 29분 뒤
 
-      vi.setSystemTime(new Date(2026, 10, 26, 0, 10)); // 0시가 지났다
+      vi.setSystemTime(new Date(2026, 10, 26, 0, 40)); // 30분 정각부터 막힌다
       const late = await send(2, "cancel");
       expect(late.kind).toBe("too-late");
       expect(late.order.status).toBe("picked-up"); // 상태는 그대로
@@ -132,7 +134,7 @@ describe("모의 서버", () => {
     }
   });
 
-  it("재제조: 제조완료 · 오늘 픽업완료는 기록을 쌓고 상태는 그대로, 취소됐거나 0시가 지났으면 거절한다 (T21, 가정)", async () => {
+  it("재제조: 제조완료 · 픽업완료 30분 안은 기록을 쌓고 상태는 그대로, 취소됐거나 30분이 지났으면 거절한다 (T21 · T26, 가정)", async () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date(2026, 10, 25, 23, 50));
@@ -148,6 +150,7 @@ describe("모의 서버", () => {
           });
         }
       }
+      vi.setSystemTime(new Date(2026, 10, 26, 0, 10)); // 23:50 결제, 0:10 픽업
       await backend.api.changeStatus({
         orderId: ids[1],
         action: "pickup",
@@ -203,9 +206,11 @@ describe("모의 서버", () => {
         ).rejects.toThrow();
       }
 
-      vi.setSystemTime(new Date(2026, 10, 26, 0, 10)); // 0시가 지났다
-      expect((await remake(1, "r5")).kind).toBe("rejected");
-      expect((await remake(0, "r6")).kind).toBe("ok"); // 제조완료는 날짜와 상관없음
+      vi.setSystemTime(new Date(2026, 10, 26, 0, 39));
+      expect((await remake(1, "r5")).kind).toBe("ok");
+      vi.setSystemTime(new Date(2026, 10, 26, 0, 40));
+      expect((await remake(1, "r6")).kind).toBe("rejected");
+      expect((await remake(0, "r7")).kind).toBe("ok"); // 제조완료는 기한 없음
     } finally {
       vi.useRealTimers();
     }
@@ -355,7 +360,7 @@ describe("모의 서버", () => {
       }
     });
 
-    it("바꾼 번호대는 다음 날 0시부터 쓰고, 0시가 지나면 시작 번호부터 다시 센다 (잠정)", async () => {
+    it("바꾼 번호대는 다음 날 0시부터 쓰고, 0시가 지나면 시작 번호부터 다시 센다", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
         vi.setSystemTime(new Date(2026, 11, 9, 23, 58));

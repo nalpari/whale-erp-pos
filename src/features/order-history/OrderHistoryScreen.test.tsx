@@ -556,7 +556,7 @@ describe("상세 (3장)", () => {
     expect(
       screen.getByRole("heading", { name: /#1\s*픽업완료/ }),
     ).toBeInTheDocument();
-    expect(button("주문취소")).toBeEnabled(); // 결제한 날 픽업완료도 취소할 수 있다 (T18)
+    expect(button("주문취소")).toBeEnabled(); // 픽업완료 30분 안에는 취소할 수 있다 (T18 · T26)
     expect(button("영수증 인쇄")).toBeDisabled();
     await press(button(HISTORY_TEXTS.back));
     const row = screen.getAllByRole("listitem")[0];
@@ -640,17 +640,17 @@ describe("상세 (3장)", () => {
     expect(within(preview).getByText("취소 영수증")).toBeInTheDocument();
   });
 
-  it("지난 날 픽업완료 상세에는 [주문취소]가 없고 [영수증 인쇄]만 있다 (T18)", async () => {
+  it("지난 날 픽업완료 상세의 [주문취소] · [재제조]는 비활성화다 (T18 · T26)", async () => {
     await openHistory();
     await press(button("최근 한 달"));
     await press(mainTabFor("픽업완료"));
     await press(screen.getAllByRole("listitem")[0].querySelector("button")!);
     expect(button("영수증 인쇄")).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "주문취소" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "재제조" })).toBeNull(); // T21
+    expect(button("주문취소")).toBeDisabled();
+    expect(button("재제조")).toBeDisabled();
   });
 
-  it("[재제조] (T21): 제조완료 · 오늘 픽업완료에 보이고, 성공하면 처리 이력에 「재제조」 줄과 사유가 쌓인다", async () => {
+  it("[재제조] (T21): 제조완료 · 픽업완료에 보이고, 성공하면 처리 이력에 「재제조」 줄과 사유가 쌓인다", async () => {
     await openOrder(1);
     await press(button("주문접수"));
     expect(screen.queryByRole("button", { name: "재제조" })).toBeNull();
@@ -681,7 +681,7 @@ describe("상세 (3장)", () => {
     ).toHaveLength(2);
   });
 
-  it("오늘 픽업완료를 상세에서 취소하면 「취소」 탭으로 가고 「픽업완료」 탭에서 빠진다 (T18)", async () => {
+  it("방금 픽업완료한 주문을 상세에서 취소하면 「취소」 탭으로 가고 「픽업완료」 탭에서 빠진다 (T18)", async () => {
     await openOrder(1);
     for (const name of ["주문접수", "제조완료", "픽업완료"]) {
       await press(button(name));
@@ -705,14 +705,14 @@ describe("상세 (3장)", () => {
     expect(rows().some((t) => t.startsWith("#1"))).toBe(false);
   });
 
-  it("0시가 지나 too-late를 받으면 사유 팝업만 닫히고 상세는 열린 채 [주문취소]가 사라진다 (T18, 사용자 결정 A-1)", async () => {
+  it("30분이 지나 too-late를 받으면 사유 팝업만 닫히고 상세는 열린 채 [주문취소]가 비활성화된다 (T18 · T26)", async () => {
     await openOrder(1);
     for (const name of ["주문접수", "제조완료", "픽업완료"]) {
       await press(button(name));
     }
     await press(button("주문취소"));
     await press(screen.getByRole("radio", { name: "재료가 소진되었습니다" }));
-    vi.setSystemTime(new Date(Date.now() + 24 * 60 * 60 * 1000)); // 사유를 고르는 사이 0시가 지남
+    vi.setSystemTime(new Date(Date.now() + 31 * 60_000)); // 사유를 고르는 사이 30분이 지남
     await press(
       within(
         screen.getByRole("dialog", { name: "주문을 취소하시겠습니까?" }),
@@ -725,7 +725,120 @@ describe("상세 (3장)", () => {
     expect(
       screen.getByRole("heading", { name: /#1\s*픽업완료/ }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "주문취소" })).toBeNull();
+    expect(button("주문취소")).toBeDisabled();
+  });
+
+  it("상세를 연 채 픽업완료 30분이 지나면 [주문취소] · [재제조]가 저절로 비활성화된다 (T26)", async () => {
+    await openOrder(1);
+    for (const name of ["주문접수", "제조완료"]) {
+      await press(button(name));
+    }
+    // 모의 서버 시각(stamp)은 같은 ms에 처리하면 1ms씩 PC 시계를 앞선다. 시계를 먼저 보내야 픽업완료 시각이 지금과 같아져 30분 정각에 타이머 한 번으로 막힌다.
+    await advance(1000);
+    await press(button("픽업완료"));
+    await advance(30 * 60_000 - 1000);
+    expect(button("주문취소")).toBeEnabled();
+    expect(button("재제조")).toBeEnabled();
+    await advance(1000);
+    expect(button("주문취소")).toBeDisabled();
+    expect(button("재제조")).toBeDisabled();
+  });
+
+  const pickUpFromDetail = async () => {
+    await openOrder(1);
+    for (const name of ["주문접수", "제조완료", "픽업완료"]) {
+      await press(button(name));
+    }
+  };
+
+  it("재제조가 거절되면 지금 시각으로 다시 판단해 [재제조] · [주문취소]가 비활성화된다 (T26)", async () => {
+    await pickUpFromDetail();
+    await press(button("재제조"));
+    const dialog = screen.getByRole("dialog", { name: "재제조하시겠습니까?" });
+    await press(within(dialog).getByRole("checkbox"));
+    await press(within(dialog).getByRole("radio", { name: "이물질" }));
+    vi.setSystemTime(new Date(Date.now() + 31 * 60_000)); // 타이머는 안 돌린다
+    await press(within(dialog).getByRole("button", { name: "재제조" }));
+    expect(
+      screen.getByText("#1 재제조할 수 없는 주문입니다."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(button("재제조")).toBeDisabled();
+    expect(button("주문취소")).toBeDisabled();
+  });
+
+  it("사유 팝업을 연 채 30분이 지나도 팝업은 남는다 (T26)", async () => {
+    await pickUpFromDetail();
+    await press(button("주문취소"));
+    await advance(31 * 60_000);
+    expect(
+      screen.getByRole("dialog", { name: "주문을 취소하시겠습니까?" }),
+    ).toBeInTheDocument();
+  });
+
+  it("23:50 결제 · 0:10 픽업: 상세에서 0:39에는 눌리고 0:40에는 [주문취소] · [재제조]가 비활성화된다 (T26)", async () => {
+    vi.setSystemTime(new Date(2026, 10, 19, 23, 50));
+    await openOrder(1);
+    await press(button("주문접수"));
+    await press(button("제조완료"));
+    vi.setSystemTime(new Date(2026, 10, 20, 0, 10));
+    await press(button("픽업완료"));
+    await advance(new Date(2026, 10, 20, 0, 39).getTime() - Date.now());
+    expect(button("주문취소")).toBeEnabled();
+    expect(button("재제조")).toBeEnabled();
+    await advance(new Date(2026, 10, 20, 0, 40).getTime() - Date.now());
+    expect(button("주문취소")).toBeDisabled();
+    expect(button("재제조")).toBeDisabled();
+  });
+
+  it("실시간 목록에서 빠진 자정 넘긴 픽업완료 주문도 상세에서 0:39에 재제조 · 취소된다 (T26)", async () => {
+    vi.setSystemTime(new Date(2026, 10, 19, 23, 50));
+    // 가정: 서버가 주문 조회 목록을 「오늘 결제」 기준으로 준다. 자정 뒤 조회에서 어제 결제한 주문이 빠진다.
+    const backend = createMockOrderBackend({
+      delayMs: 0,
+      pickupRange: ONE_BASED,
+    });
+    const requestRemake = vi.fn(backend.api.requestRemake);
+    const changeStatus = vi.fn(backend.api.changeStatus);
+    await openOrder(1, 1, {
+      backend,
+      api: {
+        requestRemake,
+        changeStatus,
+        fetchOrders: async () => {
+          const today = new Date(Date.now()).setHours(0, 0, 0, 0);
+          return (await backend.api.fetchOrders()).filter(
+            (o) => o.paidAt >= today,
+          );
+        },
+      },
+    });
+    await press(button("주문접수"));
+    await press(button("제조완료"));
+    vi.setSystemTime(new Date(2026, 10, 20, 0, 10));
+    await press(button("픽업완료"));
+    await advance(new Date(2026, 10, 20, 0, 39).getTime() - Date.now());
+
+    await press(button("재제조"));
+    let dialog = screen.getByRole("dialog", { name: "재제조하시겠습니까?" });
+    await press(within(dialog).getByRole("checkbox"));
+    await press(within(dialog).getByRole("radio", { name: "이물질" }));
+    await press(within(dialog).getByRole("button", { name: "재제조" }));
+    expect(requestRemake).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("#1 재제조를 등록했습니다.")).toBeInTheDocument();
+
+    await press(button("주문취소"));
+    dialog = screen.getByRole("dialog", { name: "주문을 취소하시겠습니까?" });
+    await press(
+      within(dialog).getByRole("radio", { name: "재료가 소진되었습니다" }),
+    );
+    await press(within(dialog).getByRole("button", { name: "주문취소" }));
+    expect(changeStatus).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: "cancel" }),
+    );
+    expect(
+      screen.getByRole("heading", { name: /#1\s*매장취소/ }),
+    ).toBeInTheDocument();
   });
 
   it("지난 취소 주문: 고객취소는 사유 없이 취소 시각 · 누가만, 영수증 인쇄만", async () => {

@@ -1,6 +1,7 @@
 // 재제조 팝업 (SPEC-remake 3 · 4 · 5장). orderId · 픽업번호 · 콜백만 받고, 요청과 출력은 useOrders() · usePrintForms()로 한다.
 // 직접 입력한 사유는 로그에 남기지 않는다: 요청 로그는 order-sync가 사유 번호만 남기고, 이 파일은 뜻밖의 예외에 주문 ID만 남긴다.
 import { useEffect, useId, useRef, useState } from "react";
+import type { Order } from "../../shared/api/orders";
 import { logInfo } from "../../shared/log/log";
 import { logMessages } from "../../shared/log/log-messages";
 import { ORDER_MESSAGES } from "../../shared/orders/order-texts";
@@ -12,6 +13,8 @@ import { REMAKE_TEXTS } from "./summary-texts";
 
 interface Props {
   orderId: string;
+  /** 실시간 목록에 없는 주문일 때 쓸 주문 (주문내역 상세). */
+  order?: Order;
   pickupNumber: number;
   /** 주문 메뉴 줄. 순번(index)이 서버로 가는 줄 번호다. */
   items: readonly { name: string; quantity: number; options?: string[] }[];
@@ -23,6 +26,7 @@ interface Props {
 
 export function RemakeDialog({
   orderId,
+  order,
   pickupNumber,
   items,
   onClose,
@@ -78,6 +82,7 @@ export function RemakeDialog({
       orderId,
       { text, fault: choice.fault, reasonNo: selected + 1 },
       pickedItems,
+      order,
     ).catch(() => {
       // remake는 던지지 않는 계약이지만, 던지면 실패로 보이고 풀어 준다. 원인을 찾을 수 있게 주문 ID만 남긴다.
       void logInfo(logMessages.remakeUnexpected(orderId, "request"));

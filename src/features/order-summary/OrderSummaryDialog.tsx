@@ -11,13 +11,9 @@ import { formatClock } from "../order-board/order-board-logic";
 import { ArrivalText } from "../order-board/OrderCard";
 import { CancelReasonDialog } from "./CancelReasonDialog";
 import { RemakeDialog } from "./RemakeDialog";
-import {
-  buildSteps,
-  formatDateTime,
-  formatPhone,
-  summaryButtons,
-} from "./summary-logic";
+import { buildSteps, formatDateTime, formatPhone } from "./summary-logic";
 import { SUMMARY_TEXTS } from "./summary-texts";
+import { useSummaryButtons } from "./use-summary-buttons";
 
 interface Props {
   order: Order;
@@ -60,13 +56,12 @@ export function OrderSummaryDialog({
   }, [refreshReceiptEnabled]);
   const closeRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
-  // 팝업을 연 시각. 0시를 넘겨 열려 있으면 버튼이 낡을 수 있으나 최종 판단은 서버(too-late)가 한다.
-  const [openedAt, setOpenedAt] = useState(() => Date.now());
-  const buttons = summaryButtons(order.status, order.paidAt, openedAt);
+  const { buttons, recheck } = useSummaryButtons(order);
   // 사유 팝업이 실제로 떠 있을 때만 true. 상태가 바뀌어 [주문취소]가 없어지면 사유 팝업이 사라지므로 Esc도 다시 이쪽이 받는다.
-  const cancelShown = cancelOpen && buttons.cancel === "enabled";
+  // 열어 둔 채 30분이 지나 막힌 것은 닫지 않는다: 누르면 서버가 거절하고 안내가 뜬다 (T26).
+  const cancelShown = cancelOpen && buttons.cancel !== "hidden";
   // 상태가 바뀌어 [재제조]가 없어지면(취소됨 등) 재제조 팝업도 같이 사라진다.
-  const remakeShown = remakeOpen && buttons.remake;
+  const remakeShown = remakeOpen && buttons.remake !== "hidden";
 
   // 닫으면 열기 전 자리(눌렀던 카드)로 초점을 돌린다.
   useEffect(() => {
@@ -238,10 +233,10 @@ export function OrderSummaryDialog({
                 {SUMMARY_TEXTS.cancel}
               </button>
             )}
-            {buttons.remake && (
+            {buttons.remake !== "hidden" && (
               <button
                 type="button"
-                disabled={busy}
+                disabled={buttons.remake === "disabled" || busy}
                 onClick={() => setRemakeOpen(true)}
                 className={GRAY}
               >
@@ -279,13 +274,13 @@ export function OrderSummaryDialog({
           items={order.items}
           onClose={(result) => {
             setRemakeOpen(false);
-            // 거절이면 지금 시각으로 버튼을 다시 판단한다: 0시가 지난 픽업완료면 [재제조] · [주문취소]가 사라진다.
-            if (result === "rejected") setOpenedAt(Date.now());
+            // 거절이면 지금 시각으로 버튼을 다시 판단한다: 30분이 지난 픽업완료면 [재제조] · [주문취소]가 막힌다.
+            if (result === "rejected") recheck();
           }}
           onToast={onToast}
         />
       )}
-      {/* 다른 PC가 처리해 [주문취소]가 보이지 않게 되면(취소됨 · 지난 날 픽업완료) 사유 팝업도 같이 사라진다. */}
+      {/* 다른 PC가 처리해 [주문취소]가 보이지 않게 되면(취소됨 등) 사유 팝업도 같이 사라진다. */}
       {cancelShown && (
         <CancelReasonDialog
           orderId={order.orderId}
@@ -294,9 +289,9 @@ export function OrderSummaryDialog({
           onError={onError}
           onRequest={onCancelRequest}
           onTooLate={() => {
-            // 닫고 지금 시각으로 버튼을 다시 판단한다: 지난 날 픽업완료면 [주문취소]가 사라진다 (T18, 사용자 결정 A-1).
+            // 닫고 지금 시각으로 버튼을 다시 판단한다: 30분이 지난 픽업완료면 [주문취소]가 막힌다 (T18 · T26).
             setCancelOpen(false);
-            setOpenedAt(Date.now());
+            recheck();
           }}
         />
       )}

@@ -11,31 +11,27 @@ import {
   summaryButtons,
 } from "./summary-logic";
 
-describe("상태별 버튼 표 (Q27, T18 12장)", () => {
+describe("상태별 버튼 표 (Q27, T18 12장, T26)", () => {
   const NOW = new Date(2026, 10, 25, 15, 0).getTime();
-  const TODAY = new Date(2026, 10, 25, 0, 0).getTime();
-  const cases: [
-    OrderStatus,
-    number,
-    ReturnType<typeof summaryButtons>["cancel"],
-    string | null,
-    boolean,
-  ][] = [
-    ["pending", NOW, "enabled", "accept", false],
-    ["preparing", NOW, "enabled", "complete", false],
-    ["ready", NOW, "enabled", "pickup", true],
-    ["ready", TODAY - 1, "enabled", "pickup", true], // 제조완료는 날짜와 상관없이 재제조
-    ["picked-up", TODAY, "enabled", null, true], // 오늘 0시 정각에 결제 = 오늘
-    ["picked-up", NOW - 1000, "enabled", null, true],
-    ["picked-up", TODAY - 1, "hidden", null, false], // 어제 23:59:59.999
-    ["store-cancelled", NOW, "hidden", null, false],
-    ["customer-cancelled", NOW, "hidden", null, false],
-    ["refunded", NOW, "hidden", null, false], // T22
+  const MIN = 60_000;
+  type State = ReturnType<typeof summaryButtons>["cancel"];
+  const cases: [OrderStatus, number | null, State, string | null, State][] = [
+    ["pending", null, "enabled", "accept", "hidden"],
+    ["preparing", null, "enabled", "complete", "hidden"],
+    ["ready", null, "enabled", "pickup", "enabled"],
+    ["picked-up", NOW, "enabled", null, "enabled"],
+    ["picked-up", NOW - 30 * MIN + 1, "enabled", null, "enabled"], // 30분 직전
+    ["picked-up", NOW - 30 * MIN, "disabled", null, "disabled"], // 30분 정각부터 막힘
+    ["picked-up", NOW - 24 * 60 * MIN, "disabled", null, "disabled"],
+    ["picked-up", null, "enabled", null, "enabled"], // 시각을 모르면 서버가 판단한다
+    ["store-cancelled", NOW, "hidden", null, "hidden"],
+    ["customer-cancelled", null, "hidden", null, "hidden"],
+    ["refunded", NOW, "hidden", null, "hidden"], // T22
   ];
   it.each(cases)(
-    "%s (결제 %s): 취소 %s, 다음 단계 %s, 재제조 %s",
-    (status, paidAt, cancel, action, remake) => {
-      const b = summaryButtons(status, paidAt, NOW);
+    "%s (픽업완료 %s): 취소 %s, 다음 단계 %s, 재제조 %s",
+    (status, pickedUpAt, cancel, action, remake) => {
+      const b = summaryButtons(status, pickedUpAt, NOW);
       expect(b.cancel).toBe(cancel);
       expect(b.next?.action ?? null).toBe(action);
       expect(b.remake).toBe(remake);
