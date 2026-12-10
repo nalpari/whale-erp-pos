@@ -1618,6 +1618,54 @@ describe("서버 시각 차이 (T26)", () => {
     expect(orders.serverTimeOffset).toBe(0);
   });
 
+  it("저장한 차이가 1ms보다 작아도 이상한 응답이면 0으로 되돌린다", async () => {
+    const beat = await setupAhead();
+    beat.mockImplementation(async () => ({ serverTime: Date.now() + 0.5 }));
+    await advance(HEARTBEAT_MS);
+    expect(orders.serverTimeOffset).toBe(0.5);
+    beat.mockResolvedValue({});
+    await advance(HEARTBEAT_MS);
+    expect(orders.serverTimeOffset).toBe(0);
+  });
+
+  it("목록에 없는 주문은 넘겨준 주문으로 요청하되 응답을 목록에 새로 넣지 않는다", async () => {
+    const backend = createMockOrderBackend({ delayMs: 0 });
+    backend.dev.addOrders(1);
+    const [order] = await backend.api.fetchOrders();
+    for (const action of ["accept", "complete"] as const) {
+      await backend.api.changeStatus({
+        orderId: order.orderId,
+        action,
+        idempotencyKey: action,
+      });
+    }
+    const [ready] = await backend.api.fetchOrders();
+    vi.spyOn(backend.api, "fetchOrders").mockResolvedValue([]);
+    const request = vi.spyOn(backend.api, "requestRemake");
+    await setup({ backend });
+    expect(orders.orders).toHaveLength(0);
+    const reason = { text: "이물질", fault: "store" as const, reasonNo: 3 };
+    const items = [{ itemIndex: 0, quantity: 1 }];
+    // 스냅샷이 없거나 다른 주문이면 지금처럼 보내지 않는다.
+    await act(async () => {
+      expect(await orders.remake(ready.orderId, reason, items)).toEqual({
+        ok: false,
+        reason: "not-allowed",
+      });
+      await orders.remake(ready.orderId, reason, items, {
+        ...ready,
+        orderId: "other",
+      });
+    });
+    expect(request).not.toHaveBeenCalled();
+    await act(async () => {
+      expect(
+        (await orders.remake(ready.orderId, reason, items, ready)).ok,
+      ).toBe(true);
+    });
+    expect(orders.orders).toHaveLength(0);
+  });
+
   it("모의 서버는 연결 신호에 자기 시각을 싣는다", async () => {
     const backend = createMockOrderBackend({ delayMs: 0 });
     expect(await backend.api.sendHeartbeat()).toEqual({

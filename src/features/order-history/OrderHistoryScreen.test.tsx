@@ -791,6 +791,56 @@ describe("상세 (3장)", () => {
     expect(button("재제조")).toBeDisabled();
   });
 
+  it("실시간 목록에서 빠진 자정 넘긴 픽업완료 주문도 상세에서 0:39에 재제조 · 취소된다 (T26)", async () => {
+    vi.setSystemTime(new Date(2026, 10, 19, 23, 50));
+    // 가정: 서버가 주문 조회 목록을 「오늘 결제」 기준으로 준다. 자정 뒤 조회에서 어제 결제한 주문이 빠진다.
+    const backend = createMockOrderBackend({
+      delayMs: 0,
+      pickupRange: ONE_BASED,
+    });
+    const requestRemake = vi.fn(backend.api.requestRemake);
+    const changeStatus = vi.fn(backend.api.changeStatus);
+    await openOrder(1, 1, {
+      backend,
+      api: {
+        requestRemake,
+        changeStatus,
+        fetchOrders: async () => {
+          const today = new Date(Date.now()).setHours(0, 0, 0, 0);
+          return (await backend.api.fetchOrders()).filter(
+            (o) => o.paidAt >= today,
+          );
+        },
+      },
+    });
+    await press(button("주문접수"));
+    await press(button("제조완료"));
+    vi.setSystemTime(new Date(2026, 10, 20, 0, 10));
+    await press(button("픽업완료"));
+    await advance(new Date(2026, 10, 20, 0, 39).getTime() - Date.now());
+
+    await press(button("재제조"));
+    let dialog = screen.getByRole("dialog", { name: "재제조하시겠습니까?" });
+    await press(within(dialog).getByRole("checkbox"));
+    await press(within(dialog).getByRole("radio", { name: "이물질" }));
+    await press(within(dialog).getByRole("button", { name: "재제조" }));
+    expect(requestRemake).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("#1 재제조를 등록했습니다.")).toBeInTheDocument();
+
+    await press(button("주문취소"));
+    dialog = screen.getByRole("dialog", { name: "주문을 취소하시겠습니까?" });
+    await press(
+      within(dialog).getByRole("radio", { name: "재료가 소진되었습니다" }),
+    );
+    await press(within(dialog).getByRole("button", { name: "주문취소" }));
+    expect(changeStatus).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: "cancel" }),
+    );
+    expect(
+      screen.getByRole("heading", { name: /#1\s*매장취소/ }),
+    ).toBeInTheDocument();
+  });
+
   it("지난 취소 주문: 고객취소는 사유 없이 취소 시각 · 누가만, 영수증 인쇄만", async () => {
     await openHistory();
     await press(button("최근 한 달"));

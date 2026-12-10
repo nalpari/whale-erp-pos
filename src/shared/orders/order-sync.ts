@@ -93,6 +93,7 @@ export interface OrderSync {
     orderId: string,
     reason: RemakeReason,
     items: RemakeItem[],
+    snapshot?: Order,
   ): Promise<RemakeOutcome>;
 }
 
@@ -102,7 +103,13 @@ export interface ChangeStatus {
     orderId: string,
     action: Exclude<OrderAction, "cancel">,
   ): Promise<StatusOutcome>;
-  (orderId: string, action: "cancel", reason: string): Promise<StatusOutcome>;
+  /** snapshot: 실시간 목록에 없는 주문일 때 판단에 쓸 주문 (주문내역 상세). */
+  (
+    orderId: string,
+    action: "cancel",
+    reason: string,
+    snapshot?: Order,
+  ): Promise<StatusOutcome>;
 }
 
 function startOfToday(): number {
@@ -449,9 +456,11 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
       if (disposed) return;
       recordSuccess("heartbeat");
       const offset = readServerOffset(response?.serverTime);
-      // 왕복 지연으로 몇 ms씩 흔들리는 값까지 반영하면 15초마다 앱 전체를 다시 그린다. 이상한 응답이면 작은 차이도 바로 0으로 되돌린다.
-      const step = serverTimeIgnored ? 1 : OFFSET_STEP_MS;
-      if (Math.abs(offset - serverTimeOffset) >= step) {
+      // 왕복 지연으로 몇 ms씩 흔들리는 값까지 반영하면 15초마다 앱 전체를 다시 그린다. 이상한 응답이면 폭과 상관없이 바로 0으로 되돌린다.
+      const changed = serverTimeIgnored
+        ? serverTimeOffset !== 0
+        : Math.abs(offset - serverTimeOffset) >= OFFSET_STEP_MS;
+      if (changed) {
         serverTimeOffset = offset;
         deps.setServerTimeOffset(offset);
       }
@@ -524,10 +533,30 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
     }
   }
 
+  // 실시간 목록에 없는 주문(자정 전에 결제해 조회에서 빠진 픽업완료 등)은 주문내역 상세가 넘긴 주문으로 판단한다 (T26).
+  function findOrder(
+    state: OrdersState,
+    orderId: string,
+    snapshot?: Order,
+  ): Order | undefined {
+    return (
+      state.orders[orderId] ??
+      (snapshot?.orderId === orderId ? snapshot : undefined)
+    );
+  }
+
+  // 목록에 없던 주문의 응답은 새로 넣지 않는다: 지난 주문이 주문접수 화면에 끼어들지 않게.
+  function applyResponse(order: Order, wasListed: boolean) {
+    if (disposed) return;
+    if (!wasListed && !deps.getState().orders[order.orderId]) return;
+    afterCommit(deps.commit({ type: "received", order, source: "response" }));
+  }
+
   async function changeStatus(
     orderId: string,
     action: OrderAction,
     reasonInput?: string,
+    snapshot?: Order,
   ): Promise<StatusOutcome> {
     const state = deps.getState();
     // [주문취소]는 사유가 없으면 보내지 않는다 (Q17). 타입으로도 막지만 JS 호출도 막는다.
@@ -535,7 +564,7 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
     if (action === "cancel" && !reason) {
       return { ok: false, reason: "not-allowed" };
     }
-    const order = state.orders[orderId];
+    const order = findOrder(state, orderId, snapshot);
     // 표에 없는 변경은 보내지 않는다 (스펙 2.1). [완료 취소]는 5초 안에만 받는다 (11장 F).
     if (
       !order ||
@@ -565,15 +594,7 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
       retryKeys.delete(pressKey); // 서버가 확정해서 답했다. 다음 누름은 새 요청이다.
       if (action === "accept") timedOutAccepts.delete(orderId);
       // 서버가 응답한 뒤에만 목록을 바꾼다 (낙관적 갱신 없음, 스펙 3.3-2). 결과 종류와 상관없이 서버가 준 최신 상태를 쓴다.
-      if (!disposed) {
-        afterCommit(
-          deps.commit({
-            type: "received",
-            order: result.order,
-            source: "response",
-          }),
-        );
-      }
+      applyResponse(result.order, !!state.orders[orderId]);
       if (result.kind === "ok") {
         log("success");
         if (!disposed) {
@@ -628,9 +649,10 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
     orderId: string,
     { text, fault, reasonNo }: RemakeReason,
     items: RemakeItem[],
+    snapshot?: Order,
   ): Promise<RemakeOutcome> {
     const state = deps.getState();
-    const order = state.orders[orderId];
+    const order = findOrder(state, orderId, snapshot);
     const reason = text.trim();
     // 기한(픽업완료 뒤 30분) 판단은 서버가 한다. 여기서는 상태만 본다.
     if (
@@ -676,15 +698,7 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
         }),
       );
       retryKeys.delete(pressKey);
-      if (!disposed) {
-        afterCommit(
-          deps.commit({
-            type: "received",
-            order: result.order,
-            source: "response",
-          }),
-        );
-      }
+      applyResponse(result.order, !!state.orders[orderId]);
       if (result.kind === "ok") {
         log("success");
         return { ok: true, order: result.order };

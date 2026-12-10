@@ -28,6 +28,7 @@ export interface OrdersContextValue {
     orderId: string,
     reason: RemakeReason,
     items: RemakeItem[],
+    snapshot?: Order,
   ): Promise<RemakeOutcome>;
   /** [새로고침]: 서버에서 전체를 다시 조회한다. 못 했으면 false (화면이 실패 문구를 보인다). */
   refresh(): Promise<boolean>;

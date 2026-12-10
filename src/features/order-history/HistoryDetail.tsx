@@ -13,7 +13,7 @@ import { errorSummary } from "../../shared/error-summary";
 import { logInfo } from "../../shared/log/log";
 import { logMessages } from "../../shared/log/log-messages";
 import { ORDER_MESSAGES } from "../../shared/orders/order-texts";
-import { isCancelledStatus } from "../../shared/api/orders";
+import { isCancelledStatus, type Order } from "../../shared/api/orders";
 import { usePrintForms } from "../print-forms/print-forms-context";
 import { PRINT_TEXTS } from "../print-forms/print-texts";
 import { ReceiptPreviewDialog } from "../print-forms/ReceiptPreviewDialog";
@@ -64,6 +64,18 @@ function Section({
       {children}
     </section>
   );
+}
+
+/** 상세의 주문을 주문 목록의 Order 모양(옵션은 이름 글자)으로 바꾼다. */
+function toOrder(view: HistoryOrder): Order {
+  return {
+    ...view,
+    items: view.items.map((item) => ({
+      name: item.name,
+      quantity: item.quantity,
+      options: item.options.map((o) => o.name),
+    })),
+  };
 }
 
 export function HistoryDetail({
@@ -158,14 +170,7 @@ export function HistoryDetail({
   const printing = !!print?.printing[orderId];
   async function printOrder() {
     if (!view || !print) return;
-    const result = await print.printOrder({
-      ...view,
-      items: view.items.map((item) => ({
-        name: item.name,
-        quantity: item.quantity,
-        options: item.options.map((o) => o.name),
-      })),
-    });
+    const result = await print.printOrder(toOrder(view));
     if (result === "no-printer") onToast(PRINT_TEXTS.noOrderPrinter);
   }
 
@@ -447,12 +452,9 @@ export function HistoryDetail({
       {remakeOpen && view && buttons && buttons.remake !== "hidden" && (
         <RemakeDialog
           orderId={orderId}
+          order={toOrder(view)}
           pickupNumber={view.pickupNumber}
-          items={view.items.map((item) => ({
-            name: item.name,
-            quantity: item.quantity,
-            options: item.options.map((o) => o.name),
-          }))}
+          items={toOrder(view).items}
           onClose={(result) => {
             setRemakeOpen(false);
             if (result === "back") return;
@@ -467,6 +469,7 @@ export function HistoryDetail({
       {cancelOpen && buttons && buttons.cancel !== "hidden" && (
         <CancelReasonDialog
           orderId={orderId}
+          order={view ? toOrder(view) : undefined}
           onBack={() => setCancelOpen(false)}
           onCancelled={() => {
             setCancelOpen(false);

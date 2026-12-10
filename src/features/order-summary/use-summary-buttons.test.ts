@@ -13,25 +13,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// setTimeout은 약 24.8일을 넘는 대기를 바로 실행해 버려, PC 시계가 크게 뒤처지면 다시 그리기가 끝없이 돈다.
-it("PC 시계가 크게 뒤처져 기한이 한참 뒤여도 타이머 대기는 30분을 넘지 않는다", () => {
-  vi.useFakeTimers();
-  const timer = vi.spyOn(globalThis, "setTimeout");
-  const order = {
-    status: "picked-up" as const,
-    statusTimes: {
-      preparingAt: null,
-      readyAt: null,
-      pickedUpAt: Date.now() + 30 * 86_400_000,
-    },
-  };
-  renderHook(() => useSummaryButtons(order));
-  expect(timer).toHaveBeenLastCalledWith(
-    expect.any(Function),
-    PICKUP_WINDOW_MS,
-  );
-});
-
 const pickedUp = (pickedUpAt: number) => ({
   status: "picked-up" as const,
   statusTimes: { preparingAt: null, readyAt: null, pickedUpAt },
@@ -48,21 +29,11 @@ it("30분 상한에 먼저 깨어나도 남은 시간만큼 다시 걸어 기한
   expect(result.current.buttons.cancel).toBe("disabled");
 });
 
-it("기한이 한참 뒤면 30분 뒤에도 눌리고 타이머를 다시 건다", () => {
-  vi.useFakeTimers();
-  const order = pickedUp(Date.now() + 30 * 86_400_000);
-  const { result } = renderHook(() => useSummaryButtons(order));
-  const timer = vi.spyOn(globalThis, "setTimeout");
-  advance(PICKUP_WINDOW_MS);
-  expect(result.current.buttons.cancel).toBe("enabled");
-  expect(timer).toHaveBeenCalledWith(expect.any(Function), PICKUP_WINDOW_MS);
-});
-
 const MIN = 60_000;
 /** 서버 시각과의 차이를 바꿔 가며 훅을 돌린다. */
-function renderWithOffset(offset: number) {
+function renderWithOffset(offset: number, pickedUpIn = 0) {
   let current = offset;
-  const order = pickedUp(Date.now());
+  const order = pickedUp(Date.now() + pickedUpIn);
   const view = renderHook(() => useSummaryButtons(order), {
     wrapper: ({ children }: { children: ReactNode }) =>
       createElement(
@@ -131,3 +102,33 @@ it("차이가 바뀌어도 타이머는 하나이고, 화면이 닫히면 남지
   hook.unmount();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+// 서버 시각이 없으면 PC 시계를 믿는 수밖에 없어, 시계가 바뀌어도 따라가게 1분마다 다시 본다.
+it("서버 시각이 없는 동안은 PC 시계가 앞뒤로 바뀌어도 1분 안에 다시 판단한다", () => {
+  vi.useFakeTimers();
+  const hook = renderWithOffset(0);
+  vi.setSystemTime(Date.now() + 31 * MIN);
+  advance(MIN);
+  expect(hook.cancel()).toBe("disabled");
+  vi.setSystemTime(Date.now() - 20 * MIN);
+  advance(MIN);
+  expect(hook.cancel()).toBe("enabled");
+});
+
+// setTimeout은 약 24.8일을 넘는 대기를 바로 실행해 버려, PC 시계가 크게 뒤처지면 다시 그리기가 끝없이 돈다.
+it.each([
+  ["서버 시각이 있으면 30분", 5 * MIN, PICKUP_WINDOW_MS],
+  ["PC 시계를 쓰면 1분", 0, MIN],
+])(
+  "기한이 한참 뒤여도 타이머 대기는 %s를 넘지 않고 다시 건다",
+  (_n, offset, longest) => {
+    vi.useFakeTimers();
+    const timer = vi.spyOn(globalThis, "setTimeout");
+    const hook = renderWithOffset(offset, 30 * 86_400_000);
+    expect(timer).toHaveBeenLastCalledWith(expect.any(Function), longest);
+    timer.mockClear();
+    advance(longest);
+    expect(hook.cancel()).toBe("enabled");
+    expect(timer).toHaveBeenCalledWith(expect.any(Function), longest);
+  },
+);

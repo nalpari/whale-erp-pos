@@ -131,19 +131,20 @@ export function OrdersProvider({
       serverTimeOffset,
       sound,
       inFlight: state.inFlight,
-      changeStatus: ((orderId, action, reason) =>
+      changeStatus: ((orderId, action, reason, snapshot) =>
         syncRef.current
           ? syncRef.current.changeStatus(
               orderId,
               action as "cancel",
               reason as string,
+              snapshot,
             )
           : Promise.resolve({
               ok: false,
               reason: "not-allowed",
             } satisfies StatusOutcome)) as ChangeStatus,
-      remake: (orderId, reason, items) =>
-        syncRef.current?.remake(orderId, reason, items) ??
+      remake: (orderId, reason, items, snapshot) =>
+        syncRef.current?.remake(orderId, reason, items, snapshot) ??
         Promise.resolve({ ok: false, reason: "not-allowed" } as const),
       refresh: () => syncRef.current?.refresh() ?? Promise.resolve(false),
       pickedUpAt: (orderId) => state.pickedUpAt[orderId],

@@ -3,6 +3,8 @@ import { PICKUP_WINDOW_MS, type Order } from "../../shared/api/orders";
 import { useOrdersOptional } from "../../shared/orders/orders-context";
 import { summaryButtons, type SummaryButtons } from "./summary-logic";
 
+const PC_CLOCK_RECHECK_MS = 60_000;
+
 type ButtonOrder = Pick<Order, "status" | "statusTimes">;
 type Result<B> = { buttons: B; recheck(): void };
 
@@ -31,11 +33,15 @@ export function useSummaryButtons(
       : null;
   const expired = deadline !== null && now >= deadline;
   useEffect(() => {
-    if (deadline === null || expired) return;
+    // 차이가 0이면 PC 시계를 믿는 중이라, 시계가 앞뒤로 바뀌어도 따라가게 기한이 지난 뒤에도 1분마다 다시 본다.
+    const pcClock = offset === 0;
+    if (deadline === null || (expired && !pcClock)) return;
+    // 30분을 넘게 기다리지 않는다: setTimeout은 약 24.8일을 넘으면 바로 실행해 반복이 돈다. 기한이 더 남았으면 깨어나 tick이 바뀌고 다시 건다.
+    const longest = pcClock ? PC_CLOCK_RECHECK_MS : PICKUP_WINDOW_MS;
+    const left = Math.max(0, deadline - Date.now() - offset);
     const timer = setTimeout(
       () => setTick((n) => n + 1),
-      // 30분을 넘게 기다리지 않는다: setTimeout은 약 24.8일을 넘으면 바로 실행해 반복이 돈다. 기한이 더 남았으면 깨어나 tick이 바뀌고 다시 건다.
-      Math.min(Math.max(0, deadline - Date.now() - offset), PICKUP_WINDOW_MS),
+      expired ? longest : Math.min(left, longest),
     );
     return () => clearTimeout(timer);
   }, [deadline, expired, offset, tick]);
