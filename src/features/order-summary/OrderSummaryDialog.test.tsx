@@ -222,7 +222,7 @@ describe("상태별 버튼 (2.3)", () => {
     expect(screen.queryByText(/다른 PC에서 이미 처리/)).toBeNull();
   });
 
-  it("오늘 결제한 픽업완료 카드는 [주문취소]만 있고 인쇄는 막혀 있다 (T18)", async () => {
+  it("방금 픽업완료한 카드는 [주문취소]가 눌리고 인쇄는 막혀 있다 (T18 · T26)", async () => {
     const backend = await openWith();
     await press(btn("주문접수"));
     await press(btn("제조완료"));
@@ -285,7 +285,7 @@ describe("상태별 버튼 (2.3)", () => {
     expect((await backend.api.fetchOrders())[0].status).toBe("ready");
   });
 
-  it("0시가 지나 too-late를 받으면 사유 팝업만 닫히고, 요약 팝업은 열린 채 [주문취소]가 사라진다 (T18, 사용자 결정 A-1)", async () => {
+  it("30분이 지나 too-late를 받으면 사유 팝업만 닫히고, 요약 팝업은 열린 채 [주문취소]가 비활성화된다 (T18 · T26)", async () => {
     const backend = await openWith();
     await press(btn("주문접수"));
     await press(btn("제조완료"));
@@ -294,16 +294,57 @@ describe("상태별 버튼 (2.3)", () => {
     await press(card(1));
     await press(btn("주문취소"));
     await press(inCancel().getByLabelText("영업이 종료되었습니다"));
-    // 사유를 고르는 사이 0시가 지났다: 모의 서버가 too-late로 거절한다.
-    vi.setSystemTime(new Date(Date.now() + 24 * 60 * 60 * 1000));
+    // 사유를 고르는 사이 30분이 지났다: 모의 서버가 too-late로 거절한다.
+    vi.setSystemTime(new Date(Date.now() + 31 * 60_000));
     await press(inCancel().getByRole("button", { name: "주문취소" }));
     expect(
       screen.getByText("#1 취소할 수 있는 시간이 지났습니다."),
     ).toBeInTheDocument();
     expect(cancelDialog()).toBeNull();
     expect(summary()).toBeInTheDocument();
-    expect(inSummary().queryByRole("button", { name: "주문취소" })).toBeNull();
+    expect(btn("주문취소")).toBeDisabled();
     expect((await backend.api.fetchOrders())[0].status).toBe("picked-up");
+  });
+
+  // 실제 앱에선 날짜가 바뀐 것을 알아채면 어제 결제한 카드가 [픽업완료] 탭에서 빠진다(그 뒤엔 주문내역 상세에서 본다). 여기선 픽업 직후 연 팝업의 기한만 본다.
+  it("23:50 결제 · 0:10 픽업: 카드가 탭에서 빠지기 전에 연 팝업은 0:40에 [주문취소] · [재제조]가 저절로 비활성화된다 (T26)", async () => {
+    vi.setSystemTime(new Date(2026, 10, 25, 23, 50));
+    await openWith();
+    await press(btn("주문접수"));
+    await press(btn("제조완료"));
+    vi.setSystemTime(new Date(2026, 10, 26, 0, 10));
+    await press(btn("픽업완료"));
+    await press(card(1));
+    const left = new Date(2026, 10, 26, 0, 40).getTime() - Date.now();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(left - 1);
+    });
+    expect(btn("주문취소")).toBeEnabled();
+    expect(btn("재제조")).toBeEnabled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(btn("주문취소")).toBeDisabled();
+    expect(btn("재제조")).toBeDisabled();
+  });
+
+  it("사유 팝업을 연 채 30분이 지나면 팝업은 남고, 누르면 서버가 거절한다 (T26)", async () => {
+    await openWith();
+    await press(btn("주문접수"));
+    await press(btn("제조완료"));
+    await press(btn("픽업완료"));
+    await press(card(1));
+    await press(btn("주문취소"));
+    await press(inCancel().getByLabelText("영업이 종료되었습니다"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(31 * 60_000);
+    });
+    await press(inCancel().getByRole("button", { name: "주문취소" }));
+    expect(
+      screen.getByText("#1 취소할 수 있는 시간이 지났습니다."),
+    ).toBeInTheDocument();
+    expect(cancelDialog()).toBeNull();
+    expect(btn("주문취소")).toBeDisabled();
   });
 
   it("다른 실패(서버 오류)는 사유 팝업을 닫지 않는다", async () => {
@@ -867,6 +908,35 @@ describe("재제조 (T21, SPEC-remake)", () => {
     await press(screen.getByRole("button", { name: "재제조" }));
     expect(remake).toHaveBeenCalledTimes(1);
     expect(toasts).toEqual([`#7 ${ORDER_MESSAGES.failed}`]);
+  });
+
+  async function openPickedUpRemake() {
+    await openReady();
+    await press(btn("픽업완료"));
+    await press(card(1));
+    await press(btn("재제조"));
+  }
+
+  it("30분이 지나 거절되면 지금 시각으로 다시 판단해 [재제조] · [주문취소]가 비활성화된다 (T26)", async () => {
+    await openPickedUpRemake();
+    await pickFirstMenu();
+    await press(inRemake().getByLabelText("이물질"));
+    vi.setSystemTime(new Date(Date.now() + 31 * 60_000)); // 타이머는 안 돌린다
+    await press(inRemake().getByRole("button", { name: "재제조" }));
+    expect(
+      screen.getByText("#1 재제조할 수 없는 주문입니다."),
+    ).toBeInTheDocument();
+    expect(remakeDialog()).toBeNull();
+    expect(btn("재제조")).toBeDisabled();
+    expect(btn("주문취소")).toBeDisabled();
+  });
+
+  it("재제조 팝업을 연 채 30분이 지나도 팝업은 남는다 (T26)", async () => {
+    await openPickedUpRemake();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(31 * 60_000);
+    });
+    expect(remakeDialog()).toBeInTheDocument();
   });
 
   it("거절되면 팝업을 닫고 「#1 재제조할 수 없는 주문입니다.」", async () => {

@@ -50,6 +50,7 @@ function fakeOrders(pendingOrderCount: number): OrdersContextValue {
     orders: [],
     pendingOrderCount,
     connection: "connected",
+    serverTimeOffset: 0,
     sound: createNoopSoundPlayer(),
     inFlight: {},
     changeStatus: async () => ({ ok: true }),

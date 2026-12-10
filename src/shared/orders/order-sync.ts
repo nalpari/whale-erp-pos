@@ -29,6 +29,10 @@ import {
 
 export const HEARTBEAT_MS = 15_000;
 export const POLL_MS = 30_000;
+/** 서버 시각 차이가 이만큼 달라져야 화면에 새로 알린다. */
+const OFFSET_STEP_MS = 1000;
+/** 서버 시각이 PC와 이보다 크게 다르면 잘못 온 값(초 단위 등)으로 본다 (T26, 2026-12-10 사용자 결정). */
+const MAX_SERVER_OFFSET_MS = 12 * 3_600_000;
 /** 연결 신호와 조회가 각각 연달아 이만큼 실패하면 끊긴 것으로 본다 (11장 H). */
 export const FAILURES_TO_DISCONNECT = 2;
 export const RECONNECT_FIRST_MS = 1000;
@@ -69,6 +73,8 @@ export interface OrderSyncDeps {
   /** 액션을 반영하고 반영된 새 상태를 돌려준다. */
   commit(action: OrdersAction): OrdersState;
   setConnection(connection: ConnectionState): void;
+  /** 「서버 시각 − PC 시각」(ms)이 연결 신호로 1초 이상 달라졌을 때. 30분 기한 판단에만 쓴다 (T26). */
+  setServerTimeOffset(offset: number): void;
   /** 서버가 바꾼 주문받기를 헤더에 반영한다 (확인창 없음, 스펙 3.5-1). */
   applyServerAccepting(accepting: boolean, autoOff: boolean): void;
   onNewOrder(order: Order): void;
@@ -108,6 +114,8 @@ function startOfToday(): number {
 export function createOrderSync(deps: OrderSyncDeps): OrderSync {
   let disposed = false;
   let connection: ConnectionState = "connected";
+  let serverTimeOffset = 0;
+  let serverTimeIgnored = false;
   // 연결 신호와 조회는 따로 센다. 서로의 성공이 상대의 실패 횟수를 지우면, 두 타이머가 겹치는 순간(30초마다)
   // 어느 쪽이 먼저 끝나느냐에 따라 끊김 판단이 달라진다.
   const failures = { heartbeat: 0, fetch: 0 };
@@ -416,11 +424,36 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
     }
   }
 
+  // 서버 시각이 없거나, 숫자가 아니거나, 0 이하이거나, PC와 12시간 넘게 다르면 PC 시계를 쓴다. 왕복 지연(1초 안쪽)은 보정하지 않는다.
+  function readServerOffset(serverTime: unknown): number {
+    const diff =
+      typeof serverTime === "number" && Number.isFinite(serverTime)
+        ? serverTime - Date.now()
+        : null;
+    const usable =
+      diff !== null &&
+      (serverTime as number) > 0 &&
+      Math.abs(diff) <= MAX_SERVER_OFFSET_MS;
+    // 15초마다 같은 값이 와도 로그가 넘치지 않게 정상 → 이상으로 바뀔 때만 남긴다.
+    if (!usable && !serverTimeIgnored) {
+      void logInfo(logMessages.serverTimeIgnored(diff));
+    }
+    serverTimeIgnored = !usable;
+    return usable ? diff : 0;
+  }
+
   async function heartbeatTick() {
     if (connection !== "connected") return;
     try {
-      await withTimeout(deps.orderApi.sendHeartbeat());
-      if (!disposed) recordSuccess("heartbeat");
+      const response = await withTimeout(deps.orderApi.sendHeartbeat());
+      if (disposed) return;
+      recordSuccess("heartbeat");
+      const offset = readServerOffset(response?.serverTime);
+      // 왕복 지연으로 몇 ms씩 흔들리는 값까지 반영하면 15초마다 앱 전체를 다시 그린다.
+      if (Math.abs(offset - serverTimeOffset) >= OFFSET_STEP_MS) {
+        serverTimeOffset = offset;
+        deps.setServerTimeOffset(offset);
+      }
     } catch (error) {
       if (!disposed) recordFailure("heartbeat", error);
     }
@@ -598,7 +631,7 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
     const state = deps.getState();
     const order = state.orders[orderId];
     const reason = text.trim();
-    // 0시 판단은 서버가 한다. 여기서는 상태만 본다.
+    // 기한(픽업완료 뒤 30분) 판단은 서버가 한다. 여기서는 상태만 본다.
     if (
       !reason ||
       items.length === 0 ||

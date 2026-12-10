@@ -1,7 +1,11 @@
 // 요약 팝업 · 취소 사유 팝업의 순수 함수 (SPEC-order-summary 2.3 · 3장). 화면과 서버를 모른다.
-import type { Order, OrderAction, OrderStatus } from "../../shared/api/orders";
+import {
+  isWithinPickupWindow,
+  type Order,
+  type OrderAction,
+  type OrderStatus,
+} from "../../shared/api/orders";
 import { STATUS_LABELS } from "../order-board/board-texts";
-import { startOfDay } from "../order-board/order-board-logic";
 import type { CANCEL_TEXTS } from "./summary-texts";
 
 export const CANCEL_REASON_MAX = 50;
@@ -13,51 +17,53 @@ export type ReasonChoice =
 
 type NextAction = Exclude<OrderAction, "cancel" | "undo-pickup">;
 
+type ButtonState = "enabled" | "disabled" | "hidden";
+
 export interface SummaryButtons {
   /** 보이는데 막힘(disabled), 보이지 않음(hidden), 눌림(enabled). */
-  cancel: "enabled" | "disabled" | "hidden";
+  cancel: ButtonState;
   /** 파란 강조 하나. 픽업완료 · 취소 상태에는 없다. */
   next: { action: NextAction; label: string } | null;
-  /** [재제조] (T21): 제조완료와 오늘 결제한 픽업완료. 강조 없음. */
-  remake: boolean;
+  /** [재제조] (T21): 제조완료와 픽업완료. 강조 없음. */
+  remake: ButtonState;
 }
 
 /**
- * 스펙 2.3의 표(Q27)와 T18 12장. 픽업완료는 PC 시계로 오늘(0시 이후) 결제한 주문만 [주문취소]가 보인다([픽업완료] 탭 규칙과 같음). 최종 판단은 서버다.
+ * 스펙 2.3의 표(Q27), T18 12장, T26 13장. 픽업완료는 픽업완료 시각부터 30분(정각 포함)이 지나면 [주문취소] · [재제조]를 숨기지 않고 막는다.
+ * 픽업완료 시각이 없으면 막지 않는다. now는 서버 시각으로 보정한 PC 시계이고, 최종 판단은 서버다.
  * 인쇄 버튼은 상태 버튼과 따로 정해지므로(영수증은 주문 상태와 무관, 주문서는 접수대기에서 막힘) 표에 두지 않는다. */
 export function summaryButtons(
   status: OrderStatus,
-  paidAt: number,
+  pickedUpAt: number | null,
   now: number,
 ): SummaryButtons {
-  const paidToday = paidAt >= startOfDay(now);
   switch (status) {
     case "pending":
       return {
         cancel: "enabled",
         next: { action: "accept", label: "주문접수" },
-        remake: false,
+        remake: "hidden",
       };
     case "preparing":
       return {
         cancel: "enabled",
         next: { action: "complete", label: "제조완료" },
-        remake: false,
+        remake: "hidden",
       };
     case "ready":
       return {
         cancel: "enabled",
         next: { action: "pickup", label: "픽업완료" },
-        remake: true,
+        remake: "enabled",
       };
-    case "picked-up":
-      return {
-        cancel: paidToday ? "enabled" : "hidden",
-        next: null,
-        remake: paidToday,
-      };
+    case "picked-up": {
+      const state = isWithinPickupWindow(pickedUpAt, now)
+        ? "enabled"
+        : "disabled";
+      return { cancel: state, next: null, remake: state };
+    }
     default:
-      return { cancel: "hidden", next: null, remake: false };
+      return { cancel: "hidden", next: null, remake: "hidden" };
   }
 }
 

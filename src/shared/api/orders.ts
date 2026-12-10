@@ -12,6 +12,17 @@ import {
 } from "./order-history";
 import type { StoreStatusApi } from "./store-status";
 
+/** 픽업완료 뒤 [주문취소] · [재제조]를 받는 시간 (T26, 2026-12-10 사용자 결정). */
+export const PICKUP_WINDOW_MS = 30 * 60_000;
+
+/** 픽업완료 시각을 모르면(null) 막지 않는다: 최종 판단은 서버다. */
+export function isWithinPickupWindow(
+  pickedUpAt: number | null,
+  now: number,
+): boolean {
+  return pickedUpAt === null || now < pickedUpAt + PICKUP_WINDOW_MS;
+}
+
 export type OrderStatus =
   | "pending" // 접수대기
   | "preparing" // 제조중
@@ -56,7 +67,7 @@ export interface Order {
   orderId: string;
   /** 16자리: YYMMDD + 점포코드 숫자 6자리 + 그날 일련번호 4자리 (Q28). */
   orderNumber: string;
-  /** 서버가 점포의 픽업번호 번호대 안에서 매긴다. 끝 다음은 시작, 0시에 시작 번호부터(잠정, 스펙 14.1 A) (SPEC-settings-order 14장, Q25를 바꿈). */
+  /** 서버가 점포의 픽업번호 번호대 안에서 매긴다. 끝 다음은 시작, 0시에 시작 번호부터(2026-12-10 확정) (SPEC-settings-order 14장, Q25를 바꿈). */
   pickupNumber: number;
   status: OrderStatus;
   /** 마지막 변경 시각(ms). 순서가 바뀐 이벤트를 거르는 기준이다. */
@@ -89,7 +100,7 @@ export type StatusChangeResult =
   /** 다른 PC가 먼저 처리했다. order는 서버의 최신 상태. */
   | { kind: "already-handled"; order: Order }
   | { kind: "customer-cancelled"; order: Order }
-  /** 픽업완료 주문의 취소 시간(결제한 날 0시)이 지났다. 상태는 그대로 (T18, 거절 종류 이름은 가정 · 백엔드 협의). */
+  /** 픽업완료 주문의 취소 시간(픽업완료 뒤 30분)이 지났다. 상태는 그대로 (T18, 거절 종류 이름은 가정 · 백엔드 협의). */
   | { kind: "too-late"; order: Order };
 
 /** 재제조 구분 (Q62): 매장 과실(실제 클레임) / 고객 실수. 이름은 가정 · 백엔드 협의. */
@@ -116,9 +127,14 @@ export interface RemakeRequest {
   idempotencyKey: string;
 }
 
-/** 서버 오류 · 시간 초과 · 끊김은 예외. rejected: 취소됐거나 결제한 날 0시가 지난 픽업완료라 받지 않았다 (거절 종류 이름은 가정). */
+/** 서버 오류 · 시간 초과 · 끊김은 예외. rejected: 취소됐거나 픽업완료 뒤 30분이 지나 받지 않았다 (거절 종류 이름은 가정). */
 export type RemakeResult =
   { kind: "ok"; order: Order } | { kind: "rejected"; order: Order };
+
+export interface HeartbeatResponse {
+  /** 서버의 현재 시각(ms). 필드 이름 · 형태는 가정이다. */
+  serverTime?: number;
+}
 
 export interface OrderApi {
   /** 처리할 주문 전체(접수대기 · 제조중 · 제조완료)와 오늘 픽업완료 (스펙 3.1-2). */
@@ -127,8 +143,8 @@ export interface OrderApi {
   ackOrders(orderIds: string[]): Promise<void>;
   changeStatus(request: StatusChangeRequest): Promise<StatusChangeResult>;
   requestRemake(request: RemakeRequest): Promise<RemakeResult>;
-  /** 연결 신호 (15초마다, 스펙 3.4). */
-  sendHeartbeat(): Promise<void>;
+  /** 연결 신호 (15초마다, 스펙 3.4). 응답의 서버 시각은 30분 기한 판단에 쓴다 (T26, 가정). */
+  sendHeartbeat(): Promise<HeartbeatResponse | void>;
   /** 서버가 가진 점포의 주문받기 상태. */
   getAcceptingOrders(): Promise<boolean>;
 }
@@ -204,7 +220,7 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
     const today = startOfDay(now);
     if (today !== pickupDay) {
       pickupDay = today;
-      lastPickup = null; // 0시 초기화 (잠정, 스펙 14.1 A)
+      lastPickup = null; // 0시 초기화 (스펙 14.1 A)
     }
     lastPickup =
       lastPickup === null || lastPickup < range.start || lastPickup >= range.end
@@ -305,6 +321,7 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
     },
     async sendHeartbeat() {
       await guard();
+      return { serverTime: Date.now() };
     },
     async getAcceptingOrders() {
       await guard();
@@ -322,9 +339,9 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
       } else if (
         request.action === "cancel" &&
         order.status === "picked-up" &&
-        order.paidAt < startOfDay(Date.now())
+        !isWithinPickupWindow(order.statusTimes.pickedUpAt, Date.now())
       ) {
-        // 가정: 서버가 결제한 날 0시가 지난 픽업완료 취소를 거절한다 (T18).
+        // 가정(API 형태 · 기한은 서버 판단): 서버가 픽업완료 30분이 지난 취소를 거절한다 (T26).
         result = { kind: "too-late", order };
       } else if (
         !ACTION_TRANSITIONS[request.action].from.includes(order.status)
@@ -360,11 +377,11 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
             i.quantity <= (order.items[i.itemIndex]?.quantity ?? 0),
         );
       if (!itemsValid) throw new Error("모의 서버: 잘못된 재제조 메뉴");
-      // 가정: 서버는 제조완료와 결제한 날 0시 전의 픽업완료만 받는다 (SPEC-remake 2 · 5장).
+      // 가정(API 형태 · 기한은 서버 판단): 서버는 제조완료와 픽업완료 30분 안의 주문만 받는다 (SPEC-remake, T26).
       const allowed =
         order.status === "ready" ||
         (order.status === "picked-up" &&
-          order.paidAt >= startOfDay(Date.now()));
+          isWithinPickupWindow(order.statusTimes.pickedUpAt, Date.now()));
       let result: RemakeResult;
       if (allowed) {
         const list = remakes.get(order.orderId) ?? [];

@@ -22,11 +22,8 @@ import { BOARD_TEXTS } from "../order-board/board-texts";
 import { arrivalSchedule } from "../order-board/order-board-logic";
 import { CancelReasonDialog } from "../order-summary/CancelReasonDialog";
 import { RemakeDialog } from "../order-summary/RemakeDialog";
-import {
-  formatDateTime,
-  formatPhone,
-  summaryButtons,
-} from "../order-summary/summary-logic";
+import { formatDateTime, formatPhone } from "../order-summary/summary-logic";
+import { useSummaryButtons } from "../order-summary/use-summary-buttons";
 import {
   formatWon,
   historyEntries,
@@ -83,8 +80,6 @@ export function HistoryDetail({
   const [loadKey, setLoadKey] = useState(0);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [remakeOpen, setRemakeOpen] = useState(false);
-  // 상세를 연 시각. 0시를 넘겨 열려 있으면 버튼이 낡을 수 있으나 최종 판단은 서버(too-late)가 한다.
-  const [openedAt, setOpenedAt] = useState(() => Date.now());
   const [receiptOpen, setReceiptOpen] = useState(false);
   const print = usePrintForms();
   // 이 화면이 열릴 때 「영수증」 체크 여부를 다시 읽는다 (프린터설정에서 바꿨을 수 있다).
@@ -149,15 +144,14 @@ export function HistoryDetail({
         }
       : detail;
 
+  const { buttons, recheck } = useSummaryButtons(view);
+
   const backRef = useRef<HTMLButtonElement>(null);
   useEffect(() => backRef.current?.focus(), []);
 
   const busy = !!inFlight[orderId];
   // 최신 상태를 다시 불러오지 못한 동안 보이는 내용은 낡았을 수 있어 상태 버튼을 막는다 (조용한 실패 방지).
   const blocked = busy || failed;
-  const buttons = view
-    ? summaryButtons(view.status, view.paidAt, openedAt)
-    : null;
   const cancelled = !!view && isCancelledStatus(view.status);
 
   // [주문서 인쇄]는 접수대기에서 막히고 취소 주문에는 없다 (Q27). 주문서는 주문 목록의 Order 모양(옵션은 이름 글자)으로 낸다.
@@ -418,10 +412,10 @@ export function HistoryDetail({
             {HISTORY_TEXTS.cancel}
           </button>
         )}
-        {buttons?.remake && (
+        {buttons && buttons.remake !== "hidden" && (
           <button
             type="button"
-            disabled={blocked}
+            disabled={buttons.remake === "disabled" || blocked}
             onClick={() => setRemakeOpen(true)}
             className={GRAY}
           >
@@ -450,7 +444,7 @@ export function HistoryDetail({
           }}
         />
       )}
-      {remakeOpen && view && buttons?.remake && (
+      {remakeOpen && view && buttons && buttons.remake !== "hidden" && (
         <RemakeDialog
           orderId={orderId}
           pickupNumber={view.pickupNumber}
@@ -463,14 +457,14 @@ export function HistoryDetail({
             setRemakeOpen(false);
             if (result === "back") return;
             // 성공이면 처리 이력에 재제조 줄이, 거절이면 서버의 최신 상태가 보이게 다시 불러온다.
-            if (result === "rejected") setOpenedAt(Date.now());
+            if (result === "rejected") recheck();
             reload();
             onChanged();
           }}
           onToast={onToast}
         />
       )}
-      {cancelOpen && buttons?.cancel === "enabled" && (
+      {cancelOpen && buttons && buttons.cancel !== "hidden" && (
         <CancelReasonDialog
           orderId={orderId}
           onBack={() => setCancelOpen(false)}
@@ -487,7 +481,7 @@ export function HistoryDetail({
           onTooLate={() => {
             // 닫고 지금 시각으로 버튼을 다시 판단한다 (T18, 사용자 결정 A-1). 상태는 위 reload가 다시 받는다.
             setCancelOpen(false);
-            setOpenedAt(Date.now());
+            recheck();
           }}
         />
       )}

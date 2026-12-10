@@ -17,7 +17,7 @@ export const ACTION_TRANSITIONS: Record<
   { from: OrderStatus[]; to: OrderStatus }
 > = {
   accept: { from: ["pending"], to: "preparing" },
-  // 제조완료 · 픽업완료에서도 취소한다 (T18). 픽업완료는 결제한 날 0시 전까지만이고, 그 판단은 서버(화면은 버튼만 숨김).
+  // 제조완료 · 픽업완료에서도 취소한다 (T18). 픽업완료는 픽업완료 뒤 30분까지만이고(T26), 그 판단은 서버(화면은 버튼만 막음).
   cancel: {
     from: ["pending", "preparing", "ready", "picked-up"],
     to: "store-cancelled",

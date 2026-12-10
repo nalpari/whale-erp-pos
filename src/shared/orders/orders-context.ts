@@ -15,6 +15,8 @@ export interface OrdersContextValue {
   /** 처리할 주문(접수대기 · 제조중 · 제조완료) 건수 (Q04). */
   pendingOrderCount: number;
   connection: ConnectionState;
+  /** 서버 시각 − PC 시각(ms), 마지막 연결 신호 기준. 받기 전 · 값이 없으면 0. 30분 기한 판단에만 쓴다 (T26). */
+  serverTimeOffset: number;
   /** 알림음 · 경고음. 화면이 알림음을 직접 내야 할 때(예: 고객 취소 배너) 쓴다. */
   sound: SoundPlayer;
   /** 요청이 진행 중인 주문. 화면이 버튼을 막고 "요청 중"을 보이는 데 쓴다. */
