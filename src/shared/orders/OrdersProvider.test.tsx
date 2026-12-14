@@ -1666,6 +1666,188 @@ describe("서버 시각 차이 (T26)", () => {
     expect(orders.orders).toHaveLength(0);
   });
 
+  // 서버는 더 나아갔는데(기본 픽업완료) 이 PC의 목록은 아직 「제조중」인 상황을 만든다.
+  async function setupStaleList(serverUpTo: "complete" | "pickup" = "pickup") {
+    const backend = createMockOrderBackend({ delayMs: 0 });
+    backend.dev.addOrders(1);
+    const [{ orderId }] = await backend.api.fetchOrders();
+    const change = async (action: "accept" | "complete" | "pickup") => {
+      await advance(1000);
+      await backend.api.changeStatus({
+        orderId,
+        action,
+        idempotencyKey: action,
+      });
+    };
+    await change("accept");
+    const [preparing] = await backend.api.fetchOrders();
+    await change("complete");
+    if (serverUpTo === "pickup") await change("pickup");
+    const [latest] = await backend.api.fetchOrders();
+    vi.spyOn(backend.api, "fetchOrders").mockResolvedValue([preparing]);
+    await setup({ backend });
+    expect(orders.orders[0].status).toBe("preparing");
+    return { backend, orderId, preparing, latest };
+  }
+  const remakeReason = {
+    text: "이물질",
+    fault: "store" as const,
+    reasonNo: 3,
+  };
+  const remakeItems = [{ itemIndex: 0, quantity: 1 }];
+
+  it("넘겨준 주문이 목록보다 최신이면 그 상태로 재제조를 요청하고 목록도 맞춘다", async () => {
+    const { backend, orderId, latest } = await setupStaleList();
+    const request = vi.spyOn(backend.api, "requestRemake");
+    await act(async () => {
+      expect(
+        (await orders.remake(orderId, remakeReason, remakeItems, latest)).ok,
+      ).toBe(true);
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(orders.orders[0].status).toBe("picked-up");
+  });
+
+  it.each([
+    ["더 최신이면", 1],
+    ["같은 시각이면", 0],
+  ])("목록이 넘겨준 주문보다 %s 목록 상태로 판단한다", async (_name, newer) => {
+    const { backend, orderId, preparing, latest } = await setupStaleList();
+    const request = vi.spyOn(backend.api, "requestRemake");
+    const snapshot = { ...latest, updatedAt: preparing.updatedAt - newer };
+    await act(async () => {
+      expect(
+        await orders.remake(orderId, remakeReason, remakeItems, snapshot),
+      ).toEqual({ ok: false, reason: "not-allowed" });
+    });
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("넘겨준 주문이 목록보다 최신인 취소 상태면 취소를 다시 보내지 않는다", async () => {
+    const { backend, orderId, latest } = await setupStaleList();
+    const request = vi.spyOn(backend.api, "changeStatus");
+    const cancelled = { ...latest, status: "store-cancelled" as const };
+    await act(async () => {
+      expect(
+        await orders.changeStatus(orderId, "cancel", "재료 소진", cancelled),
+      ).toEqual({ ok: false, reason: "not-allowed" });
+    });
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("넘겨준 주문이 목록보다 최신이면 그 상태로 [픽업완료]를 보내고 목록도 맞춘다", async () => {
+    const { backend, orderId, latest } = await setupStaleList("complete");
+    const request = vi.spyOn(backend.api, "changeStatus");
+    await act(async () => {
+      expect(
+        await orders.changeStatus(orderId, "pickup", undefined, latest),
+      ).toEqual({ ok: true });
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(orders.orders[0].status).toBe("picked-up");
+  });
+
+  it("목록이 더 최신이면 [픽업완료]도 목록 상태로 판단한다", async () => {
+    const { backend, orderId, preparing, latest } =
+      await setupStaleList("complete");
+    const request = vi.spyOn(backend.api, "changeStatus");
+    const snapshot = { ...latest, updatedAt: preparing.updatedAt - 1 };
+    await act(async () => {
+      expect(
+        await orders.changeStatus(orderId, "pickup", undefined, snapshot),
+      ).toEqual({ ok: false, reason: "not-allowed" });
+    });
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("목록에 없는 주문의 [접수]가 시간 초과 나면 멱등키를 남겨, 다시 누를 때 같은 키로 보내고 '접수됨' 신호를 낸다", async () => {
+    const backend = createMockOrderBackend({ delayMs: 0 });
+    backend.dev.addOrders(1);
+    const [pending] = await backend.api.fetchOrders();
+    vi.spyOn(backend.api, "fetchOrders").mockResolvedValue([]);
+    const real = backend.api.changeStatus.bind(backend.api);
+    const spy = vi
+      .spyOn(backend.api, "changeStatus")
+      .mockImplementationOnce((req) => {
+        void real(req); // 서버는 처리했지만 응답이 오지 않는다
+        return new Promise(() => {});
+      })
+      .mockImplementation((req) => real(req));
+    await setup({ backend, feed: { connect: async () => () => {} } });
+    const accepted = vi.fn();
+    orders.onAccepted(accepted);
+    const accept = () =>
+      orders.changeStatus(pending.orderId, "accept", undefined, pending);
+
+    act(() => void accept());
+    await advance(10_000); // 시간 초과
+    await advance(POLL_MS);
+    await act(async () => {
+      expect(await accept()).toEqual({ ok: true });
+    });
+
+    expect(spy.mock.calls[1][0].idempotencyKey).toBe(
+      spy.mock.calls[0][0].idempotencyKey,
+    );
+    expect(accepted).toHaveBeenCalledTimes(1);
+  });
+
+  it("목록에 없는 주문의 [접수]가 시간 초과 난 뒤 목록에 「제조중」으로 들어오면, 다시 누르지 않아도 같은 키로 확인해 '접수됨' 신호를 한 번 낸다", async () => {
+    const backend = createMockOrderBackend({ delayMs: 0 });
+    backend.dev.addOrders(1);
+    const [pending] = await backend.api.fetchOrders();
+    const fetchReal = backend.api.fetchOrders.bind(backend.api);
+    const fetch = vi.spyOn(backend.api, "fetchOrders").mockResolvedValue([]);
+    const real = backend.api.changeStatus.bind(backend.api);
+    const spy = vi
+      .spyOn(backend.api, "changeStatus")
+      .mockImplementationOnce((req) => {
+        void real(req); // 서버는 처리했지만 응답이 오지 않는다
+        return new Promise(() => {});
+      })
+      .mockImplementation((req) => real(req));
+    await setup({ backend, feed: { connect: async () => () => {} } });
+    const accepted = vi.fn();
+    orders.onAccepted(accepted);
+
+    act(
+      () =>
+        void orders.changeStatus(pending.orderId, "accept", undefined, pending),
+    );
+    await advance(10_000); // 시간 초과
+    fetch.mockImplementation(fetchReal);
+    await advance(POLL_MS);
+
+    expect(orders.orders[0].status).toBe("preparing");
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy.mock.calls[1][0].idempotencyKey).toBe(
+      spy.mock.calls[0][0].idempotencyKey,
+    );
+    expect(accepted).toHaveBeenCalledTimes(1);
+  });
+
+  it("목록에 없는 주문의 [픽업완료]는 완료 취소용 기록을 남기지 않는다", async () => {
+    const backend = createMockOrderBackend({ delayMs: 0 });
+    backend.dev.addOrders(1);
+    const [{ orderId }] = await backend.api.fetchOrders();
+    for (const action of ["accept", "complete"] as const) {
+      await backend.api.changeStatus({
+        orderId,
+        action,
+        idempotencyKey: action,
+      });
+    }
+    const [ready] = await backend.api.fetchOrders();
+    vi.spyOn(backend.api, "fetchOrders").mockResolvedValue([]);
+    await setup({ backend, feed: { connect: async () => () => {} } });
+    await act(async () => {
+      expect(
+        await orders.changeStatus(orderId, "pickup", undefined, ready),
+      ).toEqual({ ok: true });
+    });
+    expect(orders.pickedUpAt(orderId)).toBeUndefined();
+  });
+
   it("모의 서버는 연결 신호에 자기 시각을 싣는다", async () => {
     const backend = createMockOrderBackend({ delayMs: 0 });
     expect(await backend.api.sendHeartbeat()).toEqual({

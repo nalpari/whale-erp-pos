@@ -841,6 +841,66 @@ describe("상세 (3장)", () => {
     ).toBeInTheDocument();
   });
 
+  it("실시간 목록에 없는 주문도 상세의 다음 단계 버튼은 상세가 받은 상태로 요청한다 (T26)", async () => {
+    const backend = createMockOrderBackend({
+      delayMs: 0,
+      pickupRange: ONE_BASED,
+    });
+    const changeStatus = vi.fn(backend.api.changeStatus);
+    // 화면을 띄우기 전에 넣어 실시간 사건이 오지 않게 한다: 목록은 빈 채로 상세만 이 주문을 안다.
+    backend.dev.addOrders(1);
+    await openHistory({
+      backend,
+      api: { changeStatus, fetchOrders: () => Promise.resolve([]) },
+    });
+    await press(
+      screen
+        .getAllByRole("listitem")
+        .map((li) => within(li).getByRole("button"))
+        .find((b) => b.textContent?.startsWith("#1"))!,
+    );
+    await press(button("주문접수"));
+    expect(changeStatus).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: "accept" }),
+    );
+  });
+
+  it("실시간 목록이 상세보다 오래됐으면 상세의 상태로 [픽업완료]를 보낸다 (T26)", async () => {
+    const backend = createMockOrderBackend({
+      delayMs: 0,
+      pickupRange: ONE_BASED,
+    });
+    backend.dev.addOrders(1);
+    const [{ orderId }] = await backend.api.fetchOrders();
+    const change = async (action: "accept" | "complete") => {
+      vi.advanceTimersByTime(1000);
+      await backend.api.changeStatus({
+        orderId,
+        action,
+        idempotencyKey: action,
+      });
+    };
+    await change("accept");
+    const [preparing] = await backend.api.fetchOrders();
+    await change("complete");
+    const changeStatus = vi.fn(backend.api.changeStatus);
+    // 화면을 띄우기 전에 서버를 바꿔 실시간 사건이 오지 않게 한다: 목록은 「제조중」에 머문다.
+    await openHistory({
+      backend,
+      api: { changeStatus, fetchOrders: () => Promise.resolve([preparing]) },
+    });
+    await press(
+      screen
+        .getAllByRole("listitem")
+        .map((li) => within(li).getByRole("button"))
+        .find((b) => b.textContent?.startsWith("#1"))!,
+    );
+    await press(button("픽업완료"));
+    expect(changeStatus).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: "pickup" }),
+    );
+  });
+
   it("지난 취소 주문: 고객취소는 사유 없이 취소 시각 · 누가만, 영수증 인쇄만", async () => {
     await openHistory();
     await press(button("최근 한 달"));
@@ -1033,16 +1093,28 @@ describe("어긋남 · 늦은 응답 (② 리뷰)", () => {
       pickupRange: ONE_BASED,
     });
     backend.dev.addOrders(1);
-    // 주문 수신 목록에는 없고(다시 연결 중 등) 주문내역 서버에는 있는 주문
+    const [order] = await backend.api.fetchOrders();
+    // 주문 수신 목록에는 없고(다시 연결 중 등) 주문내역 서버에는 있는 주문. 서버가 이미 처리됐다고 거절(응답 모양만 흉내).
+    const fetchDetail = vi.fn((id: string) =>
+      backend.historyApi.fetchDetail(id),
+    );
     await openHistory({
       backend,
-      api: { fetchOrders: () => Promise.resolve([]) },
+      api: {
+        fetchOrders: () => Promise.resolve([]),
+        changeStatus: async () => ({ kind: "already-handled", order }),
+      },
+      history: { fetchDetail },
     });
     await press(button("오늘"));
     await press(button(HISTORY_TEXTS.refresh));
     await press(firstRow());
+    const loads = fetchDetail.mock.calls.length;
     await press(button("주문접수"));
-    expect(screen.getByText(`#1 ${ORDER_MESSAGES.failed}`)).toBeInTheDocument();
+    expect(
+      screen.getByText(`#1 ${ORDER_MESSAGES.alreadyHandled}`),
+    ).toBeInTheDocument();
+    expect(fetchDetail.mock.calls.length).toBeGreaterThan(loads);
   });
 
   it("상세에서 돌아오면 누른 행으로 초점이 돌아간다", async () => {

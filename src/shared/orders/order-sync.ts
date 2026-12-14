@@ -102,8 +102,11 @@ export interface ChangeStatus {
   (
     orderId: string,
     action: Exclude<OrderAction, "cancel">,
+    reason?: undefined,
+    /** 주문내역 상세가 받은 주문. 목록에 없거나 목록보다 최신이면 이것으로 판단한다. */
+    snapshot?: Order,
   ): Promise<StatusOutcome>;
-  /** snapshot: 실시간 목록에 없는 주문일 때 판단에 쓸 주문 (주문내역 상세). */
+  /** snapshot: 주문내역 상세가 받은 주문. 목록에 없거나 목록보다 최신이면 이것으로 판단한다. */
   (
     orderId: string,
     action: "cancel",
@@ -151,6 +154,9 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
   // 물어, 성공이면 이 PC의 "접수됨" 신호를 낸다. 안 그러면 점원이 누른 PC인데도 주문서가 안 나온다.
   // 주문이 끝나면(취소 · 픽업완료 등) 지운다.
   const timedOutAccepts = new Map<string, string>();
+  // 그중 누를 때 목록에 없던 주문(주문내역 상세에서 접수). 목록에 없다는 이유로 키를 지우지 않는다.
+  // 목록에 들어오거나 재시도가 확정되거나 로그아웃하면 지운다.
+  const unlistedAccepts = new Set<string>();
   const confirming = new Set<string>();
   let requestCounter = 0;
 
@@ -178,6 +184,9 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
       if (timedOutAccepts.get(orderId) !== key) continue;
       const order = deps.getState().orders[orderId];
       const pressKey = `${orderId}:accept`;
+      if (order) unlistedAccepts.delete(orderId);
+      // 처음부터 없던 주문은 남긴다. 다시 누르면 같은 키로 가고, 목록에 들어오면 아래에서 확인한다.
+      else if (unlistedAccepts.has(orderId)) continue;
       // 목록에서 사라졌거나 접수대기 · 제조중이 아니면 더 물을 이유가 없다 (취소 · 제조완료 · 픽업완료 · 조회에서 빠져 지워짐).
       if (
         !order ||
@@ -505,6 +514,7 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
     if (disposed) return;
     disposed = true;
     timedOutAccepts.clear();
+    unlistedAccepts.clear();
     clearInterval(heartbeatTimer);
     clearInterval(pollTimer);
     clearTimeout(reconnectTimer);
@@ -534,15 +544,16 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
   }
 
   // 실시간 목록에 없는 주문(자정 전에 결제해 조회에서 빠진 픽업완료 등)은 주문내역 상세가 넘긴 주문으로 판단한다 (T26).
+  // 둘 다 있으면 updatedAt이 최신인 쪽이다: 다른 PC의 처리가 목록에 아직 안 왔을 수 있다.
+  // 같으면 목록: 같은 시각이면 같은 내용으로 보고, 실시간으로 계속 갱신되는 쪽을 기본으로 둔다.
   function findOrder(
     state: OrdersState,
     orderId: string,
     snapshot?: Order,
   ): Order | undefined {
-    return (
-      state.orders[orderId] ??
-      (snapshot?.orderId === orderId ? snapshot : undefined)
-    );
+    const listed = state.orders[orderId];
+    if (snapshot?.orderId !== orderId) return listed;
+    return listed && listed.updatedAt >= snapshot.updatedAt ? listed : snapshot;
   }
 
   // 목록에 없던 주문의 응답은 새로 넣지 않는다: 지난 주문이 주문접수 화면에 끼어들지 않게.
@@ -592,13 +603,17 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
         deps.orderApi.changeStatus({ orderId, action, reason, idempotencyKey }),
       );
       retryKeys.delete(pressKey); // 서버가 확정해서 답했다. 다음 누름은 새 요청이다.
-      if (action === "accept") timedOutAccepts.delete(orderId);
+      if (action === "accept") {
+        timedOutAccepts.delete(orderId);
+        unlistedAccepts.delete(orderId);
+      }
       // 서버가 응답한 뒤에만 목록을 바꾼다 (낙관적 갱신 없음, 스펙 3.3-2). 결과 종류와 상관없이 서버가 준 최신 상태를 쓴다.
       applyResponse(result.order, !!state.orders[orderId]);
       if (result.kind === "ok") {
         log("success");
         if (!disposed) {
-          if (action === "pickup") {
+          // [완료 취소]는 목록의 주문에만 있다. 목록에 없는 주문의 기록은 지워질 길이 없어 남기지 않는다.
+          if (action === "pickup" && deps.getState().orders[orderId]) {
             deps.commit({ type: "pickup-confirmed", orderId, at: Date.now() });
           }
           if (action === "accept") deps.onAccepted(result.order);
@@ -631,6 +646,7 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
       const timedOut = error instanceof RequestTimeoutError;
       if (timedOut && action === "accept") {
         timedOutAccepts.set(orderId, idempotencyKey);
+        if (!state.orders[orderId]) unlistedAccepts.add(orderId);
       }
       log(timedOut ? "timeout" : "failed");
       return { ok: false, reason: "failed", message: ORDER_MESSAGES.failed };
