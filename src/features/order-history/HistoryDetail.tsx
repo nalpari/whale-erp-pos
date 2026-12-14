@@ -178,7 +178,12 @@ export function HistoryDetail({
     if (!view || !buttons?.next) return;
     let result: Awaited<ReturnType<typeof changeStatus>>;
     try {
-      result = await changeStatus(orderId, buttons.next.action);
+      result = await changeStatus(
+        orderId,
+        buttons.next.action,
+        undefined,
+        toOrder(view),
+      );
     } catch {
       // changeStatus는 던지지 않는 계약이지만 던지면 상태가 어긋났을 수 있으니 안내하고 다시 불러온다.
       reload();
