@@ -57,7 +57,6 @@ It goes into real use first at the CEO's franchise store (pilot), then expands t
 | Item | Status | Affects |
 |---|---|---|
 | Printer model · connection, dedicated printer or not | Waiting on the CEO. The screen spec assumes picking a printer installed via its Windows driver from a list (p.19). Print-failure handling was set by the planner (Q47: acceptance still goes through, warning sound · red banner · 「미출력」 tag) | Print method (driver vs direct port) |
-| Real-time delivery method (WebSocket / SSE / long polling / short polling / MQTT) and who owns it on the server | Waiting on the backend PL meeting (`docs/proposals/realtime-delivery-options.md`) | Receiving module (screens unaffected) |
 | Backend API shape (endpoints, status names) | Before backend discussion. The screen spec widened the request (`docs/requests/backend-api-request.md` ch. 7) | Network layer |
 
 When work depends on these items, **state that it is an assumption**, and update this table once decided.
@@ -77,6 +76,7 @@ When work depends on these items, **state that it is an assumption**, and update
 | Pickup number range | Each store sets the pickup-number range (start · end) in [주문설정]; both account types, stored on the server, the server issues the numbers. Default 900~999. Rules: 1~9999, start < end, at least 100 numbers; after the end it wraps to the start. Changes apply from the next 00:00. Numbers restart from the start at 00:00. Overrides planner Q25 (2026-12-08, owner · CEO; the 00:00 restart confirmed 2026-12-10) |
 | Auto-update | Install **only at program start**. If a new version exists, always install it before starting, with no mandatory/optional split. While running, never restart; only show a banner under the header 「다시 켜면 설치됩니다」 (Q57) |
 | AI chatbot popular menu | **Dropped from the 1st release.** Only the settings tab is hidden; the code stays (revived next release) |
+| Real-time delivery | **SSE** (server → store) for events; store requests go through the regular API; missed orders are filled by the store's fetch on reconnect + 30-second poll (no server resend, no Last-Event-ID). The SSE connection authenticates with the same `Authorization: Bearer` access token, so the store reads it with a fetch stream or Rust HTTP, not `EventSource`. The server closes the stream on token expiry · logout · session revoke; the store refreshes the token and reconnects, and must refresh before expiry so this does not look like a lost connection (2026-12-15, pickup server team · owner; SSE keep-alive ≤30 s asked, waiting) |
 
 Decision dates, who decided and background are in `docs/status.md` 「확정 사항 원문」.
 
