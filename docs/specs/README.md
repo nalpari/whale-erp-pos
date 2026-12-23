@@ -29,4 +29,18 @@
 
 빌드 순서: `project-skeleton` → `app-shell` → `login` → `settings-printer` → `logging` → `order-sync` → `order-board` → `order-summary` → `desktop-widget` → `settings-widget` → `order-history` → `store-info` → `soldout` → `settings-ai-popular` → `print-forms`
 
+## 매장 프로그램 API
+
+매장 프로그램이 부르는 API는 whale-erp-api 저장소의 `src/pos`에 만든다. 스펙 파일은 이 저장소에 없고 명세 보관소(whalepos) 「문서」에 있다. 함께 쓰는 규칙은 DC-POSAPI 「매장 프로그램 API 공통 규칙」이다. Plane은 3팀 프로젝트(WHALEERP)를 쓴다.
+
+| 모듈 id | API | Plane | 스펙 | 상태 |
+|---|---|---|---|---|
+| `pos-auth` | 로그인 · 재발급 · 로그아웃 | WHALEERP-830 · 831 | DC-APLOGN | 승인 (2026-12-23). 웨일ERP 계정 쪽 구현 중, 점포번호 계정은 1팀 답 대기 |
+| `pos-subscription` | 구독 확인과 구독 종료 | WHALEERP-832 | DC-APSUBS | 승인 (2026-12-23). 3팀 구독 서비스 전에는 임시 구현 |
+| `pos-devices` | 연결 신호 · 주문받기 | WHALEERP-833 | DC-APHBAC | 승인 (2026-12-23). 자동으로 꺼진 이유 칸은 픽업 쪽 답 대기 |
+| `pos-order-settings` | 주문설정 | WHALEERP-834 | DC-APOSET | 승인 (2026-12-23) |
+| `pos-orders` | 주문내역 목록 · 상세 | WHALEERP-835 | DC-APHIST | 승인 (2026-12-23). 주문 모양 공용 변환은 픽업 쪽 답 대기 |
+| `pos-sold-out` | 메뉴품절 | WHALEERP-836 | DC-APSOLD | 설계 승인 (2026-12-23). 1팀 답 대기 |
+| `pos-store-info` | 매장정보 | WHALEERP-837 | DC-APSTRI | 설계 승인 (2026-12-23). 1팀 답 대기 |
+
 구현 계획은 `docs/plans/PLAN-<모듈 id>.md`에 둔다. 단계는 그 문서의 체크리스트로 관리하고, Plane에는 태스크 하나만 둔다.
