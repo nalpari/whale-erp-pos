@@ -39,12 +39,14 @@ describe("모의 주문설정 서버의 픽업번호 번호대", () => {
     const saved = await api.load();
     expect(saved.pickupRange).toEqual({ start: 300, end: 399 });
     expect(saved.activePickupRange).toEqual({ start: 900, end: 999 });
+    expect(saved.pickupRangeStartsOn).toBe("2026-12-10");
 
     vi.setSystemTime(new Date(2026, 11, 10, 0, 0));
     expect((await api.load()).activePickupRange).toEqual({
       start: 300,
       end: 399,
     });
+    expect((await api.load()).pickupRangeStartsOn).toBeNull();
   });
 
   it("며칠 뒤 처음 저장해도 그날 번호대는 그대로다 (저장 전에 날짜를 넘긴다)", async () => {
@@ -54,6 +56,18 @@ describe("모의 주문설정 서버의 픽업번호 번호대", () => {
     vi.setSystemTime(new Date(2026, 11, 11, 12, 0));
     await api.save({ ...api.current(), pickupRange: { start: 100, end: 199 } });
     expect(api.current().activePickupRange).toEqual({ start: 900, end: 999 });
+  });
+
+  it("보낸 칸만 바꾸고 저장 뒤 전체 값을 돌려준다", async () => {
+    const api = createMockOrderSettingsApi({ delayMs: 0 });
+    await api.save({ autoCancelMinutes: 30 });
+    await expect(api.save({ arrivalMinMinutes: 10 })).resolves.toStrictEqual({
+      autoCancelMinutes: 30,
+      arrivalMinMinutes: 10,
+      pickupRange: { start: 900, end: 999 },
+      activePickupRange: { start: 900, end: 999 },
+      pickupRangeStartsOn: null,
+    });
   });
 
   it("규칙에 어긋난 번호대는 저장을 거절하고 값을 바꾸지 않는다 (실서버 거절 흉내)", async () => {

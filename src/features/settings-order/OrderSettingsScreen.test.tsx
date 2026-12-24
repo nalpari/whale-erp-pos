@@ -8,9 +8,15 @@ import {
   within,
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { createMockAuthApi, type Session } from "../../shared/api/auth";
+import {
+  createMockAuthApi,
+  ServerError,
+  type Session,
+} from "../../shared/api/auth";
+import { TransportError } from "../../shared/api/http";
 import {
   createMockOrderSettingsApi,
+  InvalidResponseError,
   type OrderSettingsApi,
 } from "../../shared/api/order-settings";
 import { REQUEST_TIMEOUT_MS } from "../../shared/api/with-timeout";
@@ -117,15 +123,12 @@ describe("주문설정 화면", () => {
       await screen.findByText(T.title);
       fireEvent.click(radio(T.autoCancel.label, 5));
       await screen.findByText(T.saved);
+      expect(save).toHaveBeenLastCalledWith({ autoCancelMinutes: 5 });
       fireEvent.click(radio(T.arrivalMin.label, 30));
       await waitFor(() =>
-        expect(save).toHaveBeenLastCalledWith({
-          autoCancelMinutes: 5,
-          arrivalMinMinutes: 30,
-          pickupRange: { start: 900, end: 999 },
-        }),
+        expect(save).toHaveBeenLastCalledWith({ arrivalMinMinutes: 30 }),
       );
-      // 저장 뒤 다시 읽기까지 끝나야 칸이 풀린다.
+      // 저장이 끝나야 칸이 풀린다.
       await waitFor(() => expect(radio(T.autoCancel.label, 10)).toBeEnabled());
       expect(saveButton()).toBeDisabled();
       typeRange(T.pickupRange.start, "300");
@@ -222,7 +225,7 @@ describe("주문설정 화면", () => {
         load: () => server.load(),
         save: (settings) => {
           if (storeOnServer) void server.save(settings);
-          return new Promise<void>(() => {});
+          return new Promise<never>(() => {});
         },
       };
       return api;
@@ -355,6 +358,269 @@ describe("주문설정 화면", () => {
     });
   });
 
+  describe("저장 결과와 서버 값 (2026-12-24)", () => {
+    // 저장은 주어진 결과로 끝나고, 읽기는 처음엔 모의 서버 값, 그 뒤에는 server 값을 준다.
+    async function mount(save: OrderSettingsApi["save"]) {
+      const mock = createMockOrderSettingsApi({ delayMs: 0 });
+      const server = { ...mock.current() };
+      const load = vi.fn(async () => ({ ...server }));
+      render(
+        <OrderSettingsScreen onSavingChange={() => {}} api={{ load, save }} />,
+      );
+      await screen.findByText(T.title);
+      return { server, load };
+    }
+    const otherRange = { start: 500, end: 599 };
+    const response = () => ({
+      ...createMockOrderSettingsApi({ delayMs: 0 }).current(),
+      autoCancelMinutes: 30 as const,
+      arrivalMinMinutes: 20 as const,
+      pickupRange: otherRange,
+    });
+
+    it("성공하면 응답 값을 보이고 다시 읽지 않으며, 손대지 않은 번호대는 따라간다", async () => {
+      const { load } = await mount(async () => response());
+      fireEvent.click(radio(T.autoCancel.label, 30));
+      await screen.findByText(T.saved);
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(radio(T.autoCancel.label, 10)).toBeEnabled();
+      expect(radio(T.arrivalMin.label, 20)).toBeChecked();
+      expect(field(T.pickupRange.start)).toHaveTextContent("500");
+      expect(field(T.pickupRange.end)).toHaveTextContent("599");
+      expect(
+        screen.getByText(T.pickupRange.pending(otherRange)),
+      ).toBeInTheDocument();
+      expect(saveButton()).toBeDisabled();
+    });
+
+    it("고치는 중인 번호대는 응답이 달라도 그대로 둔다", async () => {
+      await mount(async () => response());
+      typeRange(T.pickupRange.start, "100");
+      fireEvent.click(radio(T.autoCancel.label, 30));
+      await screen.findByText(T.saved);
+      expect(field(T.pickupRange.start)).toHaveTextContent("100");
+      expect(field(T.pickupRange.end)).toHaveTextContent("999");
+    });
+
+    it.each([
+      ["interrupted", new TransportError("interrupted")],
+      ["200인데 응답 모양이 틀림", new InvalidResponseError()],
+    ])("%s 이면 다시 읽어 실제 값을 보인다", async (_name, error) => {
+      const { server, load } = await mount(async () => {
+        throw error;
+      });
+      server.autoCancelMinutes = 25;
+      server.pickupRange = otherRange;
+      fireEvent.click(radio(T.autoCancel.label, 5));
+      await screen.findByText(T.saveFailed);
+      await waitFor(() => expect(radio(T.autoCancel.label, 25)).toBeChecked());
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(field(T.pickupRange.start)).toHaveTextContent("500");
+    });
+
+    it.each([
+      ["network", new TransportError("network")],
+      ["500", new ServerError(500)],
+    ])("%s 이면 다시 읽지 않고 바로 되돌린다", async (_name, error) => {
+      const { load } = await mount(async () => {
+        throw error;
+      });
+      fireEvent.click(radio(T.autoCancel.label, 5));
+      await screen.findByText(T.saveFailed);
+      expect(radio(T.autoCancel.label, 15)).toBeChecked();
+      expect(radio(T.autoCancel.label, 10)).toBeEnabled();
+      expect(load).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("0시 다시 읽기와 서버 값 (② 리뷰)", () => {
+    const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const today = { start: 900, end: 999 };
+    const next = { start: 300, end: 399 };
+    const pending = T.pickupRange.pending(next);
+
+    // server를 바꾸면 다음 읽기부터 그 값이 온다.
+    async function mountAt(at: Date, delayMs = 0, initial = {}) {
+      vi.setSystemTime(at);
+      const server = {
+        autoCancelMinutes: 15 as const,
+        arrivalMinMinutes: 5 as const,
+        pickupRange: next,
+        activePickupRange: today,
+        pickupRangeStartsOn: "2026-12-10" as string | null,
+        ...initial,
+      };
+      const load = vi.fn(
+        () =>
+          new Promise<typeof server>((resolve) => {
+            const value = { ...server };
+            setTimeout(() => resolve(value), delayMs);
+          }),
+      );
+      render(
+        <OrderSettingsScreen
+          onSavingChange={() => {}}
+          api={{ load, save: vi.fn() }}
+        />,
+      );
+      await tick(0);
+      return { server, load };
+    }
+
+    it("서버 날짜가 아직 안 넘어갔으면 30초 뒤 다시 읽어 안내를 지운다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { server, load } = await mountAt(new Date(2026, 11, 9, 23, 59));
+        await tick(60_000 + 10);
+        await tick(10);
+        expect(load).toHaveBeenCalledTimes(2);
+        expect(screen.getByText(pending)).toBeInTheDocument();
+        server.activePickupRange = next;
+        server.pickupRangeStartsOn = null;
+        await tick(MIDNIGHT_RETRY_MS);
+        await tick(10);
+        expect(load).toHaveBeenCalledTimes(3);
+        expect(screen.queryByText(pending)).toBeNull();
+        await tick(MIDNIGHT_RETRY_MS * 3);
+        expect(load).toHaveBeenCalledTimes(3);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("계속 안 넘어가면 10번까지만 다시 읽고, 다음 0시에는 다시 읽는다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { load } = await mountAt(new Date(2026, 11, 9, 23, 59));
+        await tick(60_000 + 10);
+        for (let i = 0; i < 40; i += 1) await tick(MIDNIGHT_RETRY_MS + 10);
+        expect(load).toHaveBeenCalledTimes(12); // 첫 읽기 + 0시 읽기 + 다시 10번
+        await tick(24 * 60 * 60_000);
+        for (let i = 0; i < 40; i += 1) await tick(MIDNIGHT_RETRY_MS + 10);
+        expect(load).toHaveBeenCalledTimes(23); // 다음 0시 읽기 + 다시 10번
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("키패드를 연 채 서버 값이 바뀌고 숫자를 안 바꾼 채 [확인]하면 새 값이 남는다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { server } = await mountAt(new Date(2026, 11, 9, 23, 59));
+        fireEvent.click(field(T.pickupRange.start));
+        const changed = { start: 500, end: 599 };
+        server.pickupRange = changed;
+        server.activePickupRange = changed;
+        server.pickupRangeStartsOn = null;
+        await tick(60_000 + 10);
+        await tick(10);
+        fireEvent.click(screen.getByRole("button", { name: K.confirm }));
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(field(T.pickupRange.start)).toHaveTextContent("500");
+        expect(field(T.pickupRange.end)).toHaveTextContent("599");
+        expect(saveButton()).toBeDisabled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("0시 뒤에 새로 예약된 값이면 한 번만 읽고 끝난다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { server, load } = await mountAt(new Date(2026, 11, 9, 23, 59));
+        server.pickupRange = { start: 500, end: 599 };
+        server.pickupRangeStartsOn = "2026-12-11";
+        await tick(60_000 + 10);
+        for (let i = 0; i < 5; i += 1) await tick(MIDNIGHT_RETRY_MS + 10);
+        expect(load).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("화면이 모르던 예약을 다른 PC가 했고 서버가 아직 어제면 다시 읽는다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { server, load } = await mountAt(
+          new Date(2026, 11, 9, 23, 59),
+          0,
+          { pickupRange: today, pickupRangeStartsOn: null },
+        );
+        server.pickupRange = next;
+        server.pickupRangeStartsOn = "2026-12-10";
+        await tick(60_000 + 10);
+        await tick(10);
+        expect(screen.getByText(pending)).toBeInTheDocument();
+        server.activePickupRange = next;
+        server.pickupRangeStartsOn = null;
+        await tick(MIDNIGHT_RETRY_MS);
+        await tick(10);
+        expect(load).toHaveBeenCalledTimes(3);
+        expect(screen.queryByText(pending)).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("첫 읽기 도중 0시가 지나면 읽은 뒤 한 번 더 읽는다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { server, load } = await mountAt(
+          new Date(2026, 11, 9, 23, 59, 59, 950),
+          100,
+        );
+        server.activePickupRange = next;
+        server.pickupRangeStartsOn = null;
+        await tick(60); // 0시 지남, 첫 읽기는 아직
+        await tick(100); // 첫 읽기 끝
+        await tick(200);
+        expect(load).toHaveBeenCalledTimes(2);
+        expect(screen.queryByText(pending)).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("키패드를 연 채 서버 값이 바뀌어도 [확인]은 열 때의 두 칸에 합친다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { server } = await mountAt(new Date(2026, 11, 9, 23, 59));
+        fireEvent.click(field(T.pickupRange.start));
+        const pad = screen.getByRole("dialog", { name: T.pickupRange.start });
+        server.pickupRange = { start: 500, end: 599 };
+        server.activePickupRange = { start: 500, end: 599 };
+        server.pickupRangeStartsOn = null;
+        await tick(60_000 + 10);
+        await tick(10);
+        expect(field(T.pickupRange.end)).toHaveTextContent("599");
+        for (const d of "100")
+          fireEvent.click(within(pad).getByRole("button", { name: d }));
+        fireEvent.click(within(pad).getByRole("button", { name: K.confirm }));
+        expect(field(T.pickupRange.start)).toHaveTextContent("100");
+        expect(field(T.pickupRange.end)).toHaveTextContent("399");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it.each([
+    [new ServerError(500), 500],
+    [new TransportError("interrupted"), "interrupted"],
+    [new Error("x"), undefined],
+  ])("실패 로그에 원인을 덧붙인다: %s", async (error, cause) => {
+    const log = vi.spyOn(logMessages, "orderSettingsFailed");
+    render(
+      <OrderSettingsScreen
+        onSavingChange={() => {}}
+        api={{ load: () => Promise.reject(error), save: vi.fn() }}
+      />,
+    );
+    await screen.findByText(T.loadFailed);
+    expect(log).toHaveBeenLastCalledWith("load", false, error.name, cause);
+    log.mockRestore();
+  });
+
   it("읽기에 실패하면 안내와 [다시 시도]를 보이고, 누르면 다시 읽는다", async () => {
     let fail = true;
     const api = createMockOrderSettingsApi({
@@ -418,9 +684,9 @@ describe("주문설정 화면", () => {
       expect(saveButton()).toBeDisabled();
       await screen.findByText(T.saved);
       expect(save).toHaveBeenCalledTimes(1);
-      expect(save).toHaveBeenLastCalledWith(
-        expect.objectContaining({ pickupRange: { start: 300, end: 399 } }),
-      );
+      expect(save).toHaveBeenLastCalledWith({
+        pickupRange: { start: 300, end: 399 },
+      });
       expect(
         screen.getByText(T.pickupRange.pending({ start: 300, end: 399 })),
       ).toBeInTheDocument();

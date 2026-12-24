@@ -29,7 +29,7 @@ describe("createApis", () => {
     expect(apis.authApi.loginWithStoreCode).toBeDefined();
   });
 
-  it("주소가 있으면 로그인만 실제이고, 모의로 남은 것이 목록과 같다", () => {
+  it("주소가 있으면 로그인 · 주문설정만 실제이고, 모의로 남은 것이 목록과 같다", () => {
     vi.mocked(createMockStoreInfoApi).mockClear();
     vi.mocked(createMockSoldOutApi).mockClear();
     vi.mocked(createMockOrderFeed).mockClear();

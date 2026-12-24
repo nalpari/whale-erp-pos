@@ -55,6 +55,10 @@ const AUTO_LOGIN: Record<AutoLoginResult, string> = {
   "network-token-kept": "네트워크 · 저장소 오류로 토큰 유지",
 };
 
+const failureText = (failure: TransportFailure | "timeout" | number) =>
+  typeof failure === "number"
+    ? `상태 ${failure}`
+    : pick(REFRESH_FAILURE, failure);
 // 표에 없는 키는 값을 찍지 않고 고정 문구로 둔다.
 function pick<K extends string>(table: Record<K, string>, key: K): string {
   return Object.prototype.hasOwnProperty.call(table, key)
@@ -145,7 +149,7 @@ export const logMessages = {
   loggedOut: () => "로그아웃",
   /** 실패 종류나 상태 코드만 남긴다. 응답 본문 · 토큰은 받지 않는다. */
   tokenRefreshFailed: (failure: TransportFailure | "timeout" | number) =>
-    `토큰 갱신 실패: ${typeof failure === "number" ? `상태 ${failure}` : pick(REFRESH_FAILURE, failure)}`,
+    `토큰 갱신 실패: ${failureText(failure)}`,
   sessionExpired: () => "접속 만료: 로그인 화면으로 감",
   autoLoginResumed: (result: AutoLoginResult) =>
     `자동 로그인 재개: ${pick(AUTO_LOGIN, result)}`,
@@ -227,13 +231,14 @@ export const logMessages = {
     `주문서 ${retry ? "다시 인쇄" : "자동 출력"} 건너뜀: ${orderId}, 「주문서」 체크된 슬롯 없음`,
   settingsFailed: (action: "save" | "load") =>
     action === "save" ? "설정 저장 실패" : "설정 읽기 실패",
-  // 주문설정은 실패 원인 이름과, 저장한 항목 이름 · 값만 남긴다 (SPEC-settings-order 8장).
+  // 주문설정은 실패 원인 이름(서버 오류는 상태 코드, 전송 실패는 종류를 덧붙임)과, 저장한 항목 이름 · 값만 남긴다 (SPEC-settings-order 8장).
   orderSettingsFailed: (
     action: "load" | "save",
     timedOut: boolean,
     errorName: string,
+    cause?: TransportFailure | number,
   ) =>
-    `주문설정 ${action === "load" ? "읽기" : "저장"} ${timedOut ? "시간 초과" : `실패: ${errorName}`}`,
+    `주문설정 ${action === "load" ? "읽기" : "저장"} ${timedOut ? "시간 초과" : `실패: ${errorName}${cause === undefined ? "" : ` (${failureText(cause)})`}`}`,
   orderSettingsSaved: (
     item: "autoCancelMinutes" | "arrivalMinMinutes",
     minutes: number,

@@ -5,20 +5,25 @@ import { createMockAuthApi } from "../shared/api/auth";
 import { createHttpAuthApi } from "../shared/api/auth-http";
 import { createTransport } from "../shared/api/http";
 import { createMockOrderFeed } from "../shared/api/order-feed";
+import { createHttpOrderSettingsApi } from "../shared/api/order-settings-http";
 import { createMockOrderBackend } from "../shared/api/orders";
 import { createMockPopularApi } from "../shared/api/popular";
 import { createMockSoldOutApi } from "../shared/api/soldout";
 import { createMockStoreInfoApi } from "../shared/api/store-info";
 
 export function createApis(hasServer: boolean) {
-  // 주문 · 실시간 연결 · 주문받기 · 주문설정 · 주문내역이 같은 모의 서버를 본다 (SPEC-order-sync 5장).
+  // 주문 · 실시간 연결 · 주문받기 · 주문내역, 그리고 서버 주소가 없을 때의 주문설정이 같은 모의 서버를 본다 (SPEC-order-sync 5장).
   const backend = createMockOrderBackend();
   const soldoutApi = createMockSoldOutApi();
   const server = hasServer
     ? (() => {
         const transport = createTransport();
         const apiClient = createApiClient(transport);
-        return { apiClient, authApi: createHttpAuthApi(transport, apiClient) };
+        return {
+          apiClient,
+          authApi: createHttpAuthApi(transport, apiClient),
+          orderSettingsApi: createHttpOrderSettingsApi(apiClient),
+        };
       })()
     : null;
   return {
@@ -29,7 +34,8 @@ export function createApis(hasServer: boolean) {
     orderApi: backend.api,
     orderFeed: createMockOrderFeed(backend),
     historyApi: backend.historyApi,
-    orderSettingsApi: backend.orderSettingsApi,
+    // 모의 주문 서버는 자기 안의 주문설정을 계속 본다. 두 값은 맞추지 않는다 (계획 4.2).
+    orderSettingsApi: server?.orderSettingsApi ?? backend.orderSettingsApi,
     storeInfoApi: createMockStoreInfoApi(),
     soldoutApi,
     // 1차 범위 밖(탭 숨김)이라 모의 목록에 넣지 않는다.

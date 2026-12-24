@@ -1,7 +1,6 @@
 // 아직 모의 서버로 도는 기능 (계획 4.1). 기능을 실제 API로 바꿀 때 create-apis.ts와 함께 여기서 뺀다.
 // vite.config.ts도 읽으므로 다른 파일을 import하지 않는다.
 export const MOCKED_FEATURES = [
-  "order-settings",
   "store-status",
   "order-history",
   "soldout",
