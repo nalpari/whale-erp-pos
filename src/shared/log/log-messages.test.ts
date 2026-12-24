@@ -14,6 +14,16 @@ describe("logMessages", () => {
     ).toBe("주문설정 저장: 픽업번호 번호대(저장된 값) 300~399");
   });
 
+  it("주문설정 실패는 이름에 상태 코드 · 실패 종류를 덧붙인다", () => {
+    const failed = (cause?: "interrupted" | number) =>
+      logMessages.orderSettingsFailed("save", false, "E", cause);
+    expect(failed()).toBe("주문설정 저장 실패: E");
+    expect(failed(500)).toBe("주문설정 저장 실패: E (상태 500)");
+    expect(failed("interrupted")).toBe(
+      "주문설정 저장 실패: E (응답 도중 끊김)",
+    );
+  });
+
   it("로그인 성공 · 실패는 계정 종류와 사유 종류만 남긴다", () => {
     expect(logMessages.loginSucceeded("store")).toBe(
       "로그인 성공: 점포번호 계정",

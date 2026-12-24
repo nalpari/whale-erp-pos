@@ -1,6 +1,5 @@
-// 점포 주문설정 API (SPEC-settings-order 4 · 7 · 14장). 백엔드 API가 정해지기 전이라 인터페이스와 모의 구현만 둔다 (가정).
-// 칸 이름과 요청 · 응답 형태는 가정이다. 백엔드 요청 문서(점포 주문 설정 API 추가, 8.2의 6번)와 맞추고, 협의 뒤 이 파일만 바꾼다.
-import { startOfDay } from "../date-days";
+// 점포 주문설정 API (SPEC-settings-order 4 · 7 · 14장): 인터페이스와 모의 구현. 실제 구현은 order-settings-http.ts.
+import { addDays, dateText, startOfDay } from "../date-days";
 
 /** 두 값 모두 고를 수 있는 분 (스펙 3장, 13장 A). */
 export const ORDER_SETTING_MINUTES = [5, 10, 15, 20, 25, 30] as const;
@@ -26,10 +25,12 @@ export interface OrderSettings {
   pickupRange: PickupRange;
 }
 
-/** 읽기 응답. 서버가 오늘 쓰는 번호대를 같이 준다 (가정, 백엔드 요청 8.2의 6번). */
+/** 읽기 · 저장 응답. 서버가 오늘 쓰는 번호대를 같이 준다. */
 export interface LoadedOrderSettings extends OrderSettings {
   /** 오늘 서버가 픽업번호를 매기는 번호대. */
   activePickupRange: PickupRange;
+  /** 예약한 번호대를 쓰기 시작하는 날(YYYY-MM-DD). 예약이 없으면 null. */
+  pickupRangeStartsOn: string | null;
 }
 
 export const DEFAULT_ORDER_SETTINGS: Readonly<
@@ -54,11 +55,19 @@ export function pickupRangeError({
   return null;
 }
 
+/** 서버가 200으로 답했는데 응답 모양이 틀림. 저장이었다면 반영됐는지 알 수 없다. */
+export class InvalidResponseError extends Error {
+  constructor() {
+    super("서버 응답 모양이 틀림");
+    this.name = "InvalidResponseError";
+  }
+}
+
 export interface OrderSettingsApi {
   /** 실패하면 예외를 던진다. 10초 제한은 부르는 쪽(withTimeout)이 건다. */
   load(): Promise<LoadedOrderSettings>;
-  /** 실패하면 예외를 던진다. 제한 시간이 지나도 서버에는 반영됐을 수 있다(늦은 응답은 버려진다). */
-  save(settings: OrderSettings): Promise<void>;
+  /** 보낸 칸만 저장하고 저장 뒤 전체 값을 돌려준다. 실패하면 예외를 던진다. 제한 시간이 지나도 서버에는 반영됐을 수 있다(늦은 응답은 버려진다). */
+  save(changes: Partial<OrderSettings>): Promise<LoadedOrderSettings>;
 }
 
 export interface MockOrderSettingsOptions {
@@ -88,7 +97,7 @@ export function createMockOrderSettingsApi(
   };
   let active: PickupRange = { ...pickupRange };
   let activeDay = startOfDay(Date.now());
-  // 가정: 서버는 로컬 0시가 지나면 저장된 번호대를 오늘 번호대로 삼는다. 저장보다 먼저 넘겨야 그날 저장한 값이 그날 바로 쓰이지 않는다.
+  // 서버는 0시가 지나면 저장된 번호대를 오늘 번호대로 삼는다(실서버는 한국 날짜 0시, 모의는 PC 로컬 0시로 흉내 낸다). 저장보다 먼저 넘겨야 그날 저장한 값이 그날 바로 쓰이지 않는다.
   function rollDay(now = Date.now()) {
     const today = startOfDay(now);
     if (today === activeDay) return;
@@ -101,6 +110,11 @@ export function createMockOrderSettingsApi(
       ...stored,
       pickupRange: { ...stored.pickupRange },
       activePickupRange: { ...active },
+      pickupRangeStartsOn:
+        stored.pickupRange.start === active.start &&
+        stored.pickupRange.end === active.end
+          ? null
+          : dateText(addDays(activeDay, 1)),
     };
   };
   const reply = <T>(kind: "load" | "save", value: () => T) =>
@@ -119,19 +133,25 @@ export function createMockOrderSettingsApi(
     });
   return {
     load: () => reply("load", () => snapshot()),
-    save: ({ autoCancelMinutes, arrivalMinMinutes, pickupRange }) =>
+    save: (changes) =>
       reply("save", () => {
-        // 가정: 실서버도 규칙에 어긋난 번호대는 거절한다. 입력값은 문구에 넣지 않는다.
+        const {
+          autoCancelMinutes = stored.autoCancelMinutes,
+          arrivalMinMinutes = stored.arrivalMinMinutes,
+          pickupRange = stored.pickupRange,
+        } = changes;
+        // 실서버처럼 규칙에 어긋난 번호대는 거절한다. 입력값은 문구에 넣지 않는다.
         if (pickupRangeError(pickupRange)) {
           throw new Error("모의 서버: 잘못된 번호대");
         }
         rollDay();
-        // 화면이 읽기 응답(오늘 번호대 포함)을 그대로 넘겨도 저장할 칸만 골라 둔다.
+        // 읽기 응답(오늘 번호대 포함)을 그대로 넘겨도 저장할 칸만 골라 둔다.
         stored = {
           autoCancelMinutes,
           arrivalMinMinutes,
           pickupRange: { ...pickupRange },
         };
+        return snapshot();
       }),
     current: snapshot,
   };

@@ -128,9 +128,11 @@ export class BadRequestError extends Error {
 /** 서버 오류나 모르는 응답. */
 export class ServerError extends Error {
   /** status: 응답 상태 코드. 로그에서 가리려고 고정 문구 뒤에 숫자만 붙인다. */
+  readonly status?: number;
   constructor(status?: number) {
     super(status === undefined ? "서버 오류" : `서버 오류 (상태 ${status})`);
     this.name = "ServerError";
+    this.status = status;
   }
 }
 

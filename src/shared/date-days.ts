@@ -8,6 +8,13 @@ export function startOfDay(ms: number): number {
   return d.getTime();
 }
 
+/** PC 시계 기준 YYYY-MM-DD. 글자 비교가 날짜 순서와 같다. */
+export function dateText(ms: number): string {
+  const d = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
 /** 날짜를 n일 옮긴다. 24시간을 더하지 않고 달력으로 옮겨 서머타임이 있어도 0시를 지킨다. */
 export function addDays(dayMs: number, n: number): number {
   const d = new Date(dayMs);
