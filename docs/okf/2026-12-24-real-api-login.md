@@ -3,7 +3,7 @@ type: Task Report
 title: T17 실제 API 1차 — 통신 기본 · 웨일ERP 로그인 · 토큰 자동 갱신
 description: 모의 서버만 쓰던 앱에 실제 API 통신 기본을 넣고 웨일ERP 계정 로그인 · 로그아웃 · 토큰 자동 갱신을 붙인다.
 tags: [api, login, session, network]
-status: draft
+status: stable
 generated:
   by: claude-code/claude-opus-5-6
   at: 2026-12-24T10:54:00+09:00
@@ -20,6 +20,9 @@ sources:
   - id: task-61
     resource: plane:WHALEERPPO-61
     title: T28 임시 비밀번호 안내 문구
+verified:
+  - by: human:yjnoh
+    at: 2026-12-24T13:28:08+09:00
 ---
 
 # 목표
@@ -88,5 +91,6 @@ sources:
 - 2026-12-24T13:17+09:00 사용자 실제 창 확인(A1 ~ A5) → "커밋해" → 보고서 · 시나리오 마무리, 커밋 · PR
 - 2026-12-24T13:21+09:00 PR #9 의 ④ 봇 리뷰: 블로커 0 · 지적 4 → 사용자 A-1 · B-1(모두 고침, 봇은 다시 돌리지 않음) → 작업 세션에 전달
 - 2026-12-24T13:25+09:00 작업 세션 ④ 지적 처리(vitest 1128 · cargo test 64) → pos-boss 가 고친 곳을 읽고 ① 전체를 다시 돌려 통과 → 커밋
+- 2026-12-24T13:28+09:00 사용자 승인 → `main` 머지(`b1e6637`) · 푸시, 보고서 stable
 
 [^plan]: 구현 계획

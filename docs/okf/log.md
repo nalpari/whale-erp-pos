@@ -2,7 +2,7 @@
 
 ## 2026-12-24
 
-- T17 실제 API 1차 — 웨일ERP 로그인 보고서 추가 (`2026-12-24-real-api-login.md`, status: draft)
+- T17 실제 API 1차 — 웨일ERP 로그인 보고서 추가 · 사용자 승인 (`2026-12-24-real-api-login.md`, status: stable)
 
 ## 2026-12-14
 
