@@ -2,6 +2,7 @@
 
 ## 2026-12-24
 
+- T35 주문설정 — 번호대 바로 적용 안내 보고서 추가 (`2026-12-24-instant-number-range.md`, status: draft)
 - T30 실제 API 2차 — 주문설정 보고서 추가 · 사용자 승인 (`2026-12-24-real-api-order-settings.md`, status: stable)
 - T17 실제 API 1차 — 웨일ERP 로그인 보고서 추가 · 사용자 승인 (`2026-12-24-real-api-login.md`, status: stable)
 

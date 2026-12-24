@@ -191,6 +191,8 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
     delayMs,
     shouldFail: () => !connected,
     pickupRange,
+    hasIssuedToday: (now) =>
+      lastPickup !== null && pickupDay === startOfDay(now),
   });
 
   const wait = () =>
