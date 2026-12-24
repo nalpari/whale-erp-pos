@@ -1,5 +1,6 @@
 use tauri::Manager;
 
+mod api;
 mod auto_login;
 mod log_viewer;
 mod print_layout;
@@ -28,6 +29,7 @@ pub fn run() {
         // 앱 자체 명령은 capability 없이 모든 창에서 부를 수 있다 (Tauri v2 기본값,
         // https://v2.tauri.app/security/capabilities/). build.rs에서 AppManifest::commands를 쓰면 바뀐다.
         .invoke_handler(tauri::generate_handler![
+            api::api_request,
             auto_login::save_refresh_token,
             auto_login::load_refresh_token,
             auto_login::clear_refresh_token,
