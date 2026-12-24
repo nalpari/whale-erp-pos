@@ -73,4 +73,25 @@ Ubuntu 26.04.1 LTS에서 확인했다 (2026-11-16). 근거: [Tauri Prerequisites
 1. Homebrew로 `brew install nsis llvm`. 설치 안내대로 `/opt/homebrew/opt/llvm/bin`을 `PATH`에 더한다 (Apple Silicon 기준. Intel Mac 경로는 문서에 없다).
 2. 3단계부터는 Linux와 같다. 문서에는 macOS용 clang 단계가 따로 없지만, Linux처럼 `clang-cl`을 못 찾으면 Homebrew llvm의 `clang-cl`이 `PATH`에 있는지 본다.
 
-주의: 지금 앱은 모의 서버(`createMockAuthApi`, `createMockStoreStatusApi`)를 항상 쓴다 (`src/app/App.tsx`). 실제 API로 바꾸기 전 설치 파일은 테스트용이다.
+주의: 서버 주소 없이 만든 설치 파일은 모의 서버를 쓰고, 주소를 넣어도 아직 모의인 기능이 있다(`src/app/mocked-features.ts`). 매장용이 아닌 빌드는 화면 맨 위에 "시험용" 띠가 보인다.
+
+## 서버 주소 · 빌드 종류
+
+| 환경 변수 | 뜻 |
+|---|---|
+| `POS_API_BASE_URL` | 실제 API 주소. 없으면 모두 모의 서버. 있으면 붙인 기능(지금은 웨일ERP 계정 로그인)만 실제 API. **주소는 저장소에 적지 않는다** |
+| `POS_BUILD` | 비움 · `test` · `store`만 되고 다른 값은 빌드가 실패한다. 기본은 시험용. `store`를 넣으면 매장용이고, 모의 기능이 남아 있거나 주소가 없거나 https가 아니면 빌드가 실패한다 |
+
+- Windows PowerShell: `$env:POS_API_BASE_URL="<주소>"; pnpm tauri build` (시험용. 값은 그 창을 닫을 때까지 남는다). 매장용(`store`)은 모의 기능이 남아 있어 아직 실패한다.
+- 내 PC 서버: `POS_API_BASE_URL=http://127.0.0.1:<포트> pnpm tauri dev` (화면만: `pnpm dev`, Vite 프록시가 `/pickup/pos`를 넘긴다).
+- 개발 서버: 주소를 `.env.api-dev.local`(`.gitignore`의 `*.local`)에 `export POS_API_BASE_URL=…`로 적고, 실행 전에 셸에서 `. ./.env.api-dev.local`.
+- 주소는 Rust 빌드 때 굳는다(`option_env!`). 바꾸면 다시 빌드된다.
+
+## 내 PC 연동 테스트 (공용 개발 DB를 쓰지 않는다)
+
+1. whale-erp-api의 `main`을 임시 폴더에 `git clone`한다. 새 복제본에는 `.env.local`이 없는지 확인한다. 원래 폴더에서 돌리지 않는다.
+2. 일회용 DB: `docker run --rm -d --name pos-t17-db -e POSTGRES_PASSWORD=<임시값> -p 127.0.0.1:55432:5432 postgres:18`
+3. 셸에 직접 넣는다: `DATABASE_URL`(위 DB), `APP_ENV=test`, `PORT=18000`, `JWT_SECRET` · `POS_JWT_SECRET`(서로 다른 32바이트 이상), `BIZPPURIO_BASE_URL`(**https** 가짜 주소) · `BIZPPURIO_ACCOUNT` · `BIZPPURIO_PASSWORD` · `BIZPPURIO_SENDER_KEY`(가짜 값). 그다음 `corepack pnpm install` → `corepack pnpm exec prisma generate` → `… prisma migrate deploy` → `… nest build`. **`pnpm db:deploy`는 공용 DB에 붙으므로 쓰지 않는다.**
+4. 시험 자료: 시험 자료 스크립트(whale-erp-api `test/`, 별도 PR)를 `corepack pnpm exec ts-node -r tsconfig-paths/register`로 돌리고 `node dist/main`으로 서버를 켠다.
+5. 갱신 확인: 복제본의 `ACCESS_TTL_SECONDS`를 6분으로 줄여 다시 빌드하고 15분 켜 둔다(더 줄이면 10분에 10번 제한에 걸린다). 로그인 요청도 아이디마다 10분에 10번까지다.
+6. 끝나면 내가 켠 서버와 `pos-t17-db`만 끄고 임시 폴더를 지운다.
