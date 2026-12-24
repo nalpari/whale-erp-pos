@@ -36,7 +36,7 @@ import { useOrders, type OrdersContextValue } from "./orders-context";
 
 const STORE: Session = {
   accountType: "store",
-  store: { id: "s1", code: "ST000001", name: "시험 점포" },
+  store: { id: 1, code: "ST000001", name: "시험 점포" },
   accessToken: "t",
 };
 

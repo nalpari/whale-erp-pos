@@ -2,21 +2,16 @@
 import { lazy, Suspense, useState } from "react";
 import { AppShell } from "../features/app-shell/AppShell";
 import { AppShellProvider } from "../features/app-shell/AppShellContext";
-import { createMockAuthApi } from "../shared/api/auth";
 import { restoreSession } from "../shared/session/restore-session";
 import { createTokenStore } from "../shared/session/token-store";
-import { createMockOrderFeed } from "../shared/api/order-feed";
-import { createMockOrderBackend } from "../shared/api/orders";
 import { OrderHistoryApiContext } from "../shared/api/order-history-context";
-import { createMockStoreInfoApi } from "../shared/api/store-info";
 import { OrderSettingsApiContext } from "../shared/api/order-settings-context";
-import { createMockPopularApi } from "../shared/api/popular";
 import { PopularApiContext } from "../shared/api/popular-context";
-import { createMockSoldOutApi } from "../shared/api/soldout";
 import { SoldOutApiContext } from "../shared/api/soldout-context";
 import { StoreInfoApiContext } from "../shared/api/store-info-context";
 import { OrdersProvider } from "../shared/orders/OrdersProvider";
 import { createWebAudioSoundPlayer } from "../shared/sound/web-audio-player";
+import { createApis } from "./create-apis";
 import { WidgetSettingsProvider } from "../features/settings-widget/WidgetSettingsContext";
 import { DesktopWidgetProvider } from "../features/desktop-widget/DesktopWidgetProvider";
 import { createWidgetHost } from "../features/desktop-widget/widget-host";
@@ -49,30 +44,36 @@ const DevPrintPreview = import.meta.env.DEV
 function App() {
   // 렌더마다 새로 만들면 닫기 가로채기가 다시 등록되므로 한 번만 만든다.
   const [windowApi] = useState(createAppWindow);
-  // 가정: 백엔드 API가 정해지기 전이라 모의 서버를 쓴다 (SPEC-order-sync 5장). 주문 · 실시간 연결 · 주문받기가 같은 모의 서버를 본다.
-  const [backend] = useState(() => createMockOrderBackend());
-  const [orderFeed] = useState(() => createMockOrderFeed(backend));
+  // 서버 연동도 한 번만 만든다.
+  const [apis] = useState(() => createApis(__POS_HAS_SERVER__));
+  const {
+    apiClient,
+    authApi,
+    backend,
+    storeStatusApi,
+    orderApi,
+    orderFeed,
+    historyApi,
+    orderSettingsApi,
+    storeInfoApi,
+    soldoutApi,
+    popularApi,
+  } = apis;
   // 소리 파일이 없어 코드로 만든 소리를 낸다 (T06 스펙 11장 A).
   const [sound] = useState(() => createWebAudioSoundPlayer());
   const [widgetHost] = useState(createWidgetHost);
-  // 가정: 로그인도 모의 구현을 쓴다 (SPEC-login 5장). 실제 서버를 붙이기 전까지는 설치 파일에서도 시험 계정으로만 로그인된다.
-  const [authApi] = useState(() => createMockAuthApi());
   const [tokenStore] = useState(createTokenStore);
   const [printerApi] = useState(createPrinterApi);
   const [printerSettingsStore] = useState(createPrinterSettingsStore);
   const [logApi] = useState(createLogApi);
-  // 가정: 매장정보도 모의 서버를 쓴다 (SPEC-store-info 5장).
-  const [storeInfoApi] = useState(() => createMockStoreInfoApi());
-  // 가정: 메뉴품절도 모의 서버를 쓴다 (SPEC-soldout 5장).
-  const [soldoutApi] = useState(() => createMockSoldOutApi());
-  // 가정: AI챗봇 인기메뉴도 모의 서버를 쓴다. 상품 · 품절은 메뉴품절 모의와 같은 데이터 (SPEC-settings-ai-popular 5장).
-  const [popularApi] = useState(() => createMockPopularApi(soldoutApi));
 
   return (
     <AppShellProvider
       windowApi={windowApi}
-      storeStatusApi={backend.storeStatusApi}
+      storeStatusApi={storeStatusApi}
       authApi={authApi}
+      apiClient={apiClient}
+      sound={sound}
       tokenStore={tokenStore}
       printerApi={printerApi}
       printerSettingsStore={printerSettingsStore}
@@ -81,20 +82,20 @@ function App() {
       initialSession={null}
     >
       <OrdersProvider
-        orderApi={backend.api}
+        orderApi={orderApi}
         orderFeed={orderFeed}
-        storeStatusApi={backend.storeStatusApi}
+        storeStatusApi={storeStatusApi}
         sound={sound}
       >
         <WidgetSettingsProvider sound={sound}>
           <PrintFormsProvider>
             <DesktopWidgetProvider host={widgetHost}>
-              <OrderHistoryApiContext.Provider value={backend.historyApi}>
+              <OrderHistoryApiContext.Provider value={historyApi}>
                 <StoreInfoApiContext.Provider value={storeInfoApi}>
                   <SoldOutApiContext.Provider value={soldoutApi}>
                     <PopularApiContext.Provider value={popularApi}>
                       <OrderSettingsApiContext.Provider
-                        value={backend.orderSettingsApi}
+                        value={orderSettingsApi}
                       >
                         <AppShell />
                       </OrderSettingsApiContext.Provider>

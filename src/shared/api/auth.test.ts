@@ -11,7 +11,7 @@ import {
 
 const api = createMockAuthApi({ delayMs: 0 });
 const { store, master, codes } = MOCK_ACCOUNTS;
-const PC = "TEST-PC";
+const PC = { uid: "00000000-0000-4000-8000-000000000000", name: "TEST-PC" };
 
 describe("createMockAuthApi", () => {
   it("점포번호 계정: 맞으면 store 세션과 재발급 토큰, 틀리면 InvalidCredentialsError", async () => {
@@ -23,6 +23,8 @@ describe("createMockAuthApi", () => {
     expect(session.accountType).toBe("store");
     expect(session.store.code).toBe(store.storeCode);
     expect(session.refreshToken).toBeTruthy();
+    expect(session.store.id).toBe(1);
+    await expect(api.logout()).resolves.toBeUndefined();
     await expect(
       api.loginWithStoreCode(store.storeCode, "x", PC),
     ).rejects.toBeInstanceOf(InvalidCredentialsError);

@@ -1,0 +1,38 @@
+// 서버 연동을 만든다 (계획 4장). 서버 주소가 있으면 붙인 기능만 실제 API이고 나머지는 모의다.
+// 모의로 남은 기능은 mocked-features.ts에 적는다.
+import { createApiClient } from "../shared/api/api-client";
+import { createMockAuthApi } from "../shared/api/auth";
+import { createHttpAuthApi } from "../shared/api/auth-http";
+import { createTransport } from "../shared/api/http";
+import { createMockOrderFeed } from "../shared/api/order-feed";
+import { createMockOrderBackend } from "../shared/api/orders";
+import { createMockPopularApi } from "../shared/api/popular";
+import { createMockSoldOutApi } from "../shared/api/soldout";
+import { createMockStoreInfoApi } from "../shared/api/store-info";
+
+export function createApis(hasServer: boolean) {
+  // 주문 · 실시간 연결 · 주문받기 · 주문설정 · 주문내역이 같은 모의 서버를 본다 (SPEC-order-sync 5장).
+  const backend = createMockOrderBackend();
+  const soldoutApi = createMockSoldOutApi();
+  const server = hasServer
+    ? (() => {
+        const transport = createTransport();
+        const apiClient = createApiClient(transport);
+        return { apiClient, authApi: createHttpAuthApi(transport, apiClient) };
+      })()
+    : null;
+  return {
+    apiClient: server?.apiClient,
+    authApi: server?.authApi ?? createMockAuthApi(),
+    backend,
+    storeStatusApi: backend.storeStatusApi,
+    orderApi: backend.api,
+    orderFeed: createMockOrderFeed(backend),
+    historyApi: backend.historyApi,
+    orderSettingsApi: backend.orderSettingsApi,
+    storeInfoApi: createMockStoreInfoApi(),
+    soldoutApi,
+    // 1차 범위 밖(탭 숨김)이라 모의 목록에 넣지 않는다.
+    popularApi: createMockPopularApi(soldoutApi),
+  };
+}

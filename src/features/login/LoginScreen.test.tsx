@@ -6,11 +6,24 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+const logInfo = vi.hoisted(() =>
+  vi.fn<(message: string) => Promise<void>>(async () => {}),
+);
+vi.mock("../../shared/log/log", () => ({ logInfo }));
+
 import {
+  AccountUnavailableError,
+  BadRequestError,
   createMockAuthApi,
+  LoginBusyError,
+  PasswordChangeRequiredError,
+  RateLimitedError,
+  ServerError,
   MOCK_ACCOUNTS,
   type AuthApi,
 } from "../../shared/api/auth";
+import { TransportError } from "../../shared/api/http";
 import { loadLastStoreCode } from "../../shared/session/last-store-code";
 import { LoginScreen } from "./LoginScreen";
 
@@ -140,11 +153,11 @@ describe("점포번호로 로그인 (스펙 3.1)", () => {
   });
 });
 
-describe("오류 문구 6가지 (스펙 3.4)", () => {
-  async function expectAlert(text: string) {
-    expect(await screen.findByRole("alert")).toHaveTextContent(text);
-  }
+async function expectAlert(text: string) {
+  expect(await screen.findByRole("alert")).toHaveTextContent(text);
+}
 
+describe("오류 문구 6가지 (스펙 3.4)", () => {
   it("틀림 (점포번호 탭)", async () => {
     renderLogin();
     storeLogin(store.storeCode, "x");
@@ -261,6 +274,62 @@ describe("오류 문구 6가지 (스펙 3.4)", () => {
   });
 });
 
+describe("실제 API의 오류 문구 (계획 6.2)", () => {
+  const NETWORK_TEXT = "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.";
+
+  it.each([
+    [
+      new AccountUnavailableError(),
+      "사용이 제한된 계정입니다. 관리자에게 문의해 주세요.",
+      false,
+    ],
+    [
+      new PasswordChangeRequiredError(),
+      "웨일ERP에서 비밀번호를 먼저 변경해 주세요",
+      false,
+    ],
+    [
+      new LoginBusyError(),
+      "다른 처리와 겹쳐 로그인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
+      false,
+    ],
+    [
+      new RateLimitedError(),
+      "로그인 시도가 많습니다. 잠시 뒤 다시 시도해 주세요.",
+      false,
+    ],
+    [new BadRequestError(), NETWORK_TEXT, true],
+    [new ServerError(), NETWORK_TEXT, true],
+  ])("$name", async (error, message, logsDetail) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const api = createMockAuthApi({ delayMs: 0 });
+    vi.spyOn(api, "loginWithMaster").mockRejectedValue(error);
+    renderLogin(api);
+    fireEvent.click(erpTab());
+    type("웨일ERP 아이디 입력", "erp-id");
+    type("웨일ERP 비밀번호 입력", "pw");
+    type("점포코드 (예: ST000001)", "ST000001");
+    fireEvent.click(loginButton());
+
+    await expectAlert(message);
+    expect(log.mock.calls.length > 0).toBe(logsDetail);
+    log.mockRestore();
+  });
+
+  it("웨일ERP 입력 길이를 API 한도에 맞춘다", () => {
+    renderLogin();
+    fireEvent.click(erpTab());
+    expect(screen.getByLabelText("웨일ERP 아이디 입력")).toHaveAttribute(
+      "maxlength",
+      "20",
+    );
+    expect(screen.getByLabelText("웨일ERP 비밀번호 입력")).toHaveAttribute(
+      "maxlength",
+      "128",
+    );
+  });
+});
+
 describe("로그인 요청 처리", () => {
   it("요청에 PC 이름(deviceName) 인자를 넘긴다 (브라우저에서는 빈 문자열)", async () => {
     const api = createMockAuthApi({ delayMs: 0 });
@@ -270,7 +339,10 @@ describe("로그인 요청 처리", () => {
     storeLogin(store.storeCode, store.password);
 
     await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
-    expect(spy).toHaveBeenCalledWith(store.storeCode, store.password, "");
+    expect(spy).toHaveBeenCalledWith(store.storeCode, store.password, {
+      uid: expect.any(String),
+      name: "",
+    });
   });
 
   it("요청 중에는 버튼을 다시 누를 수 없다", async () => {
@@ -424,5 +496,49 @@ describe("마지막 점포코드 기억 (스펙 3.3)", () => {
     storeLogin(store.storeCode, store.password);
 
     await vi.waitFor(() => expect(onLogin).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("로그인 실패 로그", () => {
+  it("사유만 남기고 아이디 · 비밀번호 · PC 식별값은 섞지 않는다", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    logInfo.mockClear();
+    const api = createMockAuthApi({ delayMs: 0 });
+    const byErp = vi
+      .spyOn(api, "loginWithMaster")
+      .mockRejectedValue(new ServerError(500));
+    renderLogin(api);
+    fireEvent.click(erpTab());
+    type(ERP_ID, "secret-id");
+    type(ERP_PW, "secret-pw");
+    type(CODE, master.storeCode);
+    fireEvent.click(loginButton());
+    await screen.findByRole("alert");
+
+    expect(logInfo.mock.calls).toEqual([
+      ["로그인 실패: 웨일ERP 계정, 서버 오류"],
+    ]);
+    const all = JSON.stringify([logInfo.mock.calls, errors.mock.calls]);
+    expect(all).toContain("서버 오류 (상태 500)");
+    expect(all).not.toContain("secret-");
+    expect(all).not.toContain(byErp.mock.calls[0][3].uid);
+  });
+});
+
+describe("보내지 못한 까닭은 로그에서 가린다", () => {
+  it.each([
+    ["network", "네트워크 등 오류"],
+    ["not-configured", "서버 주소 없음"],
+    ["invalid-request", "보낼 수 없는 요청"],
+  ] as const)("%s", async (kind, text) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const api = createMockAuthApi({ delayMs: 0 });
+    vi.spyOn(api, "loginWithStoreCode").mockRejectedValue(
+      new TransportError(kind),
+    );
+    renderLogin(api);
+    storeLogin(store.storeCode, store.password);
+    expect(await screen.findByRole("alert")).toHaveTextContent(NETWORK);
+    expect(logInfo).toHaveBeenCalledWith(`로그인 실패: 점포번호 계정, ${text}`);
   });
 });

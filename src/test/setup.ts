@@ -8,5 +8,6 @@ import { afterEach } from "vitest";
 afterEach(() => {
   cleanup();
   // 마지막 점포코드(localStorage)가 다음 테스트의 로그인 화면에 채워지지 않게 한다.
-  localStorage.clear();
+  // vite.config 테스트는 node 환경이라 localStorage가 없다.
+  globalThis.localStorage?.clear();
 });

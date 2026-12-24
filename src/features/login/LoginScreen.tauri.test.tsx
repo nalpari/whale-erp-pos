@@ -21,6 +21,23 @@ beforeEach(() => {
 const type = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
+describe("PC 식별값 (계획 6.4)", () => {
+  it("로그인 요청의 uid는 localStorage의 deviceUid다", async () => {
+    const api = createMockAuthApi({ delayMs: 0 });
+    const byStore = vi.spyOn(api, "loginWithStoreCode");
+    render(<LoginScreen authApi={api} onLogin={vi.fn()} />);
+
+    type("점포코드 (예: ST000001)", store.storeCode);
+    type("매장 프로그램 비밀번호", store.password);
+    fireEvent.click(screen.getByRole("button", { name: "로그인" }));
+    await vi.waitFor(() => expect(byStore).toHaveBeenCalled());
+
+    const saved = localStorage.getItem("deviceUid");
+    expect(saved).toBeTruthy();
+    expect(byStore.mock.calls[0][2].uid).toBe(saved);
+  });
+});
+
 describe("PC 이름 (스펙 5장)", () => {
   it("점포번호 탭은 3번째, 웨일ERP 탭은 4번째 인자로 PC 이름을 보내고 로그에 남기지 않는다", async () => {
     const api = createMockAuthApi({ delayMs: 0 });
@@ -33,7 +50,10 @@ describe("PC 이름 (스펙 5장)", () => {
     type("매장 프로그램 비밀번호", store.password);
     fireEvent.click(screen.getByRole("button", { name: "로그인" }));
     await vi.waitFor(() =>
-      expect(byStore).toHaveBeenCalledWith(store.storeCode, store.password, PC),
+      expect(byStore).toHaveBeenCalledWith(store.storeCode, store.password, {
+        uid: expect.any(String),
+        name: PC,
+      }),
     );
 
     fireEvent.click(
@@ -48,7 +68,7 @@ describe("PC 이름 (스펙 5장)", () => {
         master.masterId,
         master.password,
         master.storeCode,
-        PC,
+        { uid: expect.any(String), name: PC },
       ),
     );
     expect(JSON.stringify(log.mock.calls)).not.toContain(PC);
@@ -67,7 +87,10 @@ describe("PC 이름 (스펙 5장)", () => {
     fireEvent.click(screen.getByRole("button", { name: "로그인" }));
 
     await vi.waitFor(() =>
-      expect(byStore).toHaveBeenCalledWith(store.storeCode, store.password, ""),
+      expect(byStore).toHaveBeenCalledWith(store.storeCode, store.password, {
+        uid: expect.any(String),
+        name: "",
+      }),
     );
     log.mockRestore();
   });

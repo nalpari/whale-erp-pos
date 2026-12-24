@@ -8,8 +8,14 @@ import {
   type LoginFailReason,
 } from "../../shared/log/log-messages";
 import {
+  AccountUnavailableError,
+  BadRequestError,
   InvalidCredentialsError,
+  LoginBusyError,
   LoginLockedError,
+  PasswordChangeRequiredError,
+  RateLimitedError,
+  ServerError,
   NotSubscribedError,
   PasswordNotSetError,
   StoreNotManagedError,
@@ -17,11 +23,17 @@ import {
   type AuthApi,
   type Session,
 } from "../../shared/api/auth";
+import { TransportError } from "../../shared/api/http";
 import { getDeviceName, openWhaleErp } from "../../shared/platform/system";
+import { getDeviceUid } from "../../shared/session/device-uid";
 import { saveLastStoreCode } from "../../shared/session/last-store-code";
 import { EyeIcon, EyeOffIcon } from "./EyeIcons";
 import {
+  ACCOUNT_UNAVAILABLE_MESSAGE,
   ERP_TAB_HINT,
+  LOGIN_BUSY_MESSAGE,
+  PASSWORD_CHANGE_REQUIRED_MESSAGE,
+  RATE_LIMITED_MESSAGE,
   INVALID_CREDENTIALS_MESSAGE,
   LOCKED_MESSAGE,
   NETWORK_ERROR_MESSAGE,
@@ -37,6 +49,9 @@ import {
 import { useMountedRef } from "./use-mounted-ref";
 
 const STORE_PASSWORD_MAX_LENGTH = 20;
+// API 한도. 넘은 입력은 code 없는 400이 되어 연결 실패로 보인다.
+const ERP_ID_MAX_LENGTH = 20;
+const ERP_PASSWORD_MAX_LENGTH = 128;
 const STORE_CODE_LABEL = "점포코드 (예: ST000001)";
 const FIELDS = {
   store: { id: STORE_CODE_LABEL, secret: "매장 프로그램 비밀번호" },
@@ -58,7 +73,28 @@ function classify(err: unknown): { reason: LoginFailReason; message: string } {
     return { reason: "password-not-set", message: PASSWORD_NOT_SET_MESSAGE };
   if (err instanceof LoginLockedError)
     return { reason: "locked", message: LOCKED_MESSAGE };
-  return { reason: "network", message: NETWORK_ERROR_MESSAGE };
+  if (err instanceof AccountUnavailableError)
+    return {
+      reason: "account-unavailable",
+      message: ACCOUNT_UNAVAILABLE_MESSAGE,
+    };
+  if (err instanceof PasswordChangeRequiredError)
+    return {
+      reason: "password-change-required",
+      message: PASSWORD_CHANGE_REQUIRED_MESSAGE,
+    };
+  if (err instanceof LoginBusyError)
+    return { reason: "login-busy", message: LOGIN_BUSY_MESSAGE };
+  if (err instanceof RateLimitedError)
+    return { reason: "rate-limited", message: RATE_LIMITED_MESSAGE };
+  if (err instanceof BadRequestError)
+    return { reason: "bad-request", message: NETWORK_ERROR_MESSAGE };
+  if (err instanceof ServerError)
+    return { reason: "server-error", message: NETWORK_ERROR_MESSAGE };
+  return {
+    reason: err instanceof TransportError ? err.kind : "network",
+    message: NETWORK_ERROR_MESSAGE,
+  };
 }
 
 interface Props {
@@ -106,23 +142,20 @@ export function LoginForm({
     setError(null);
     let session: Session;
     try {
-      const deviceName = await getDeviceName();
-      session = isStore
-        ? await withTimeout(
-            authApi.loginWithStoreCode(storeCode, secret, deviceName),
-          )
-        : await withTimeout(
-            authApi.loginWithMaster(
-              trimmedErpId,
-              secret,
-              storeCode,
-              deviceName,
-            ),
-          );
+      const device = { uid: getDeviceUid(), name: await getDeviceName() };
+      // 점포번호 로그인이 없으면 LoginScreen이 점포번호 탭 자체를 보이지 않는다.
+      session =
+        isStore && authApi.loginWithStoreCode
+          ? await withTimeout(
+              authApi.loginWithStoreCode(storeCode, secret, device),
+            )
+          : await withTimeout(
+              authApi.loginWithMaster(trimmedErpId, secret, storeCode, device),
+            );
     } catch (err) {
       const { reason, message } = classify(err);
       logInfo(logMessages.loginFailed(kind, reason));
-      if (reason === "network") {
+      if (message === NETWORK_ERROR_MESSAGE) {
         // 입력값은 남기지 않는다 (스펙 8장). 계정 종류와 오류 요약만 남긴다.
         // 화면이 사라진 뒤 온 실패도 기록은 남긴다.
         console.error("[auth] 로그인 요청 실패", {
@@ -177,6 +210,7 @@ export function LoginForm({
             setError(null);
           }}
           autoFocus
+          maxLength={ERP_ID_MAX_LENGTH}
           className={inputClass}
         />
       )}
@@ -186,8 +220,10 @@ export function LoginForm({
           placeholder={labels.secret}
           type={showSecret ? "text" : "password"}
           value={secret}
-          // 매장 프로그램 비밀번호는 20자까지, 문자 종류는 스펙에 없어 막지 않는다 (스펙 3.1-3). 웨일ERP 비밀번호 길이는 웨일ERP가 정한다.
-          maxLength={isStore ? STORE_PASSWORD_MAX_LENGTH : undefined}
+          // 매장 프로그램 비밀번호는 20자까지, 문자 종류는 스펙에 없어 막지 않는다 (스펙 3.1-3).
+          maxLength={
+            isStore ? STORE_PASSWORD_MAX_LENGTH : ERP_PASSWORD_MAX_LENGTH
+          }
           onChange={(e) => {
             setSecret(e.target.value);
             setError(null);

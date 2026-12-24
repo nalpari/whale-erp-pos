@@ -21,12 +21,15 @@ export interface AppShellState {
   dialogPending: boolean;
   /** "로그 확인" 화면이 탭 · 로그인 화면 대신 보이는 중인지 (개발자 추가 기능, SPEC-logging 3.1). */
   logViewerOpen: boolean;
+  /** 쓰던 중 접속이 끝나 로그인 화면으로 왔는지. 로그인 화면에 안내를 보인다. */
+  sessionExpired: boolean;
 }
 
 export type AppShellAction =
   | { type: "login"; session: Session }
   | { type: "restore-finished"; session: Session | null }
   | { type: "logout" }
+  | { type: "session-expired" }
   /** 프로그램 종료 처리 중의 로그아웃. 종료가 끝날 때까지 팝업(처리 중)을 그대로 둔다. */
   | { type: "logout-for-shutdown" }
   /** 보낸 "주문 중단" 요청에 맞춰 화면 토글도 OFF로 내린다. 다시시작이 실패해도 서버(OFF)와 표시가 맞게. 요청이 실패했으면 서버와 다를 수 있고, 그때는 점원이 다시 켜서 맞춘다. */
@@ -64,6 +67,7 @@ export function createInitialState(session: Session | null): AppShellState {
     dialog: null,
     dialogPending: false,
     logViewerOpen: false,
+    sessionExpired: false,
   };
 }
 
@@ -95,6 +99,18 @@ export function appShellReducer(
       };
     case "logout":
       return createInitialState(null);
+    case "session-expired":
+      return {
+        ...createInitialState(null),
+        sessionExpired: true,
+        // 「로그 확인」도 닫혀(초기값) 만료 안내가 보인다. 로그인 화면에서 다시 열 수 있다.
+        // 종료 · 다시시작 팝업은 이어 간다. 주문 중단 · 로그아웃 확인은 할 일이 없어져 닫는다.
+        dialog:
+          state.dialog === "exit" || state.dialog === "restart"
+            ? state.dialog
+            : null,
+        dialogPending: state.dialogPending,
+      };
     case "logout-for-shutdown":
       // 종료가 끝날 때까지 팝업(처리 중)을 남겨 둔다. dialogPending 때문에 그 사이 Alt+F4가
       // 새 팝업을 열지 못하고(open-dialog 무시), 점원도 처리 중임을 본다. 뒤 화면은 로그인 화면으로 바뀐다.
@@ -112,7 +128,8 @@ export function appShellReducer(
     case "toggle-request":
       return { ...state, togglePending: true, toggleError: false };
     // 방어 코드: 요청 중이 아닐 때(로그인 · 로그아웃으로 상태가 초기화된 뒤) 늦게 온 결과는 버린다.
-    // 지금은 Provider가 토글 요청이 끝난 뒤에 로그아웃하므로 생기지 않지만, 다음 로그인은 반드시 OFF로 시작해야 한다.
+    // 로그아웃은 토글 요청이 끝난 뒤에 하지만 접속 만료는 기다리지 않아 늦은 결과가 올 수 있다.
+    // 만료 뒤 바로 다시 로그인하면 앞 요청이 끝날 때까지(최대 10초) 토글이 무시될 수 있다 (WHALEERPPO-64에서 고친다).
     case "toggle-success":
       if (!state.togglePending) return state;
       // 주문받기를 켜면 자동 OFF 띠가 사라진다 (Q54).

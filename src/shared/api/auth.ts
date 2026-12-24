@@ -1,31 +1,42 @@
-// 로그인 API. 백엔드 API가 정해지기 전이라 인터페이스와 모의 구현만 둔다 (스펙 5장, 가정).
+// 로그인 API의 인터페이스 · 오류 종류 · 모의 구현. 실제 구현은 auth-http.ts.
 export type AccountType = "store" | "master";
 
 export interface Session {
   accountType: AccountType;
-  store: { id: string; code: string; name: string };
+  store: { id: number; code: string; name: string };
   accessToken: string;
-  /** 자동 로그인용. 점포번호 계정에서만 받는다고 가정한다. */
+  /** 접근 토큰이 남은 시간. 실제 API만 준다(서버 시계로 셈한 값). */
+  accessTokenLifetimeMs?: number;
+  /** 재발급 토큰. 실제 API는 두 계정 모두 주며, 없으면 갱신이 시작되지 않는다. 저장(자동 로그인)은 점포번호 계정만 한다. */
   refreshToken?: string;
 }
 
+/** 서버가 PC를 가리는 값과 PC 이름. */
+export interface Device {
+  uid: string;
+  name: string;
+}
+
 export interface AuthApi {
-  loginWithStoreCode(
+  /** 점포번호 계정 로그인. 없으면(실제 API에 아직 없다) 점포번호 탭을 보이지 않는다. */
+  loginWithStoreCode?(
     storeCode: string,
     password: string,
-    deviceName: string,
+    device: Device,
   ): Promise<Session>;
   loginWithMaster(
     erpId: string,
     password: string,
     storeCode: string,
-    deviceName: string,
+    device: Device,
   ): Promise<Session>;
   /** 저장된 재발급 토큰으로 다시 로그인한다 (자동 로그인). */
   resume(refreshToken: string): Promise<Session>;
+  /** 서버의 이 접속을 끝낸다. */
+  logout(): Promise<void>;
 }
 
-// 로그인 오류 (가정, 스펙 5장). 네트워크 등 원인을 알 수 없는 실패는 일반 Error다.
+// 로그인 오류 (계획 6.2). 전송 실패는 TransportError · RequestTimeoutError다.
 /** 아이디 · 비밀번호(또는 점포코드 · 비밀번호)가 틀렸을 때. */
 export class InvalidCredentialsError extends Error {
   constructor() {
@@ -66,11 +77,60 @@ export class LoginLockedError extends Error {
   }
 }
 
-/** 재발급 토큰이 만료 · 폐기됐을 때 (resume 전용). 이때만 저장된 토큰을 지운다 (스펙 4장). */
+/** 접속이 끝났거나 재발급 토큰이 만료 · 폐기됐을 때. 자동 로그인에서는 이때만 저장된 토큰을 지운다 (스펙 4장). */
 export class SessionExpiredError extends Error {
   constructor() {
     super("재발급 토큰 만료 · 폐기");
     this.name = "SessionExpiredError";
+  }
+}
+
+/** 사용이 제한된 웨일ERP 계정. */
+export class AccountUnavailableError extends Error {
+  constructor() {
+    super("사용 제한 계정");
+    this.name = "AccountUnavailableError";
+  }
+}
+
+/** 웨일ERP에서 비밀번호를 먼저 바꿔야 하는 계정. */
+export class PasswordChangeRequiredError extends Error {
+  constructor() {
+    super("비밀번호 변경 필요");
+    this.name = "PasswordChangeRequiredError";
+  }
+}
+
+/** 서버에서 다른 처리와 겹쳤다. */
+export class LoginBusyError extends Error {
+  constructor() {
+    super("로그인 겹침");
+    this.name = "LoginBusyError";
+  }
+}
+
+/** 요청 제한에 걸렸다. */
+export class RateLimitedError extends Error {
+  constructor() {
+    super("요청 제한");
+    this.name = "RateLimitedError";
+  }
+}
+
+/** 서버가 요청 모양을 거절했다. 화면에는 연결 실패로 보이고 로그에서만 가린다. */
+export class BadRequestError extends Error {
+  constructor() {
+    super("잘못된 요청");
+    this.name = "BadRequestError";
+  }
+}
+
+/** 서버 오류나 모르는 응답. */
+export class ServerError extends Error {
+  /** status: 응답 상태 코드. 로그에서 가리려고 고정 문구 뒤에 숫자만 붙인다. */
+  constructor(status?: number) {
+    super(status === undefined ? "서버 오류" : `서버 오류 (상태 ${status})`);
+    this.name = "ServerError";
   }
 }
 
@@ -93,7 +153,7 @@ export const MOCK_ACCOUNTS = {
 
 // 모의 데이터: 시험 점포.
 const MOCK_STORE = {
-  id: "mock-store-1",
+  id: 1,
   code: MOCK_ACCOUNTS.store.storeCode,
   name: "모의 점포 (개발용)",
 };
@@ -106,7 +166,9 @@ export interface MockAuthOptions {
   networkDown?: boolean;
 }
 
-export function createMockAuthApi(options: MockAuthOptions = {}): AuthApi {
+export function createMockAuthApi(
+  options: MockAuthOptions = {},
+): Required<AuthApi> {
   const { delayMs = 300, networkDown = false } = options;
 
   function respond<T>(result: () => T): Promise<T> {
@@ -144,7 +206,7 @@ export function createMockAuthApi(options: MockAuthOptions = {}): AuthApi {
   }
 
   return {
-    // deviceName은 서버가 새 PC 알림 · PC별 잠금에 쓴다고 가정한다 (모의 구현은 쓰지 않는다).
+    // PC 값(device)은 모의 구현이 쓰지 않는다.
     loginWithStoreCode: (storeCode, password) =>
       respond(() => {
         checkStoreCode(storeCode, "store");
@@ -177,5 +239,7 @@ export function createMockAuthApi(options: MockAuthOptions = {}): AuthApi {
           throw new SessionExpiredError();
         return storeSession();
       }),
+    // 화면이 답을 쓰지 않아 지연 없이 끝낸다.
+    logout: () => Promise.resolve(),
   };
 }
