@@ -3,7 +3,7 @@ type: Task Report
 title: T35 주문설정 — 번호대 바로 적용 안내
 description: 번호대 설명 줄과 모의 서버를 새 적용 규칙(오늘 번호가 안 나갔으면 바로, 나갔으면 내일 0시부터)에 맞춘다.
 tags: [settings-order, api]
-status: draft
+status: stable
 generated:
   by: claude-code/claude-opus-5-6
   at: 2026-12-24T14:56:00+09:00
@@ -14,6 +14,9 @@ sources:
   - id: task
     resource: plane:WHALEERPPO-68
     title: T35. 주문설정 — 번호대 바로 적용 안내
+verified:
+  - by: human:yjnoh
+    at: 2026-12-24T15:28:18+09:00
 ---
 
 # 목표
@@ -67,5 +70,6 @@ sources:
 - 2026-12-24T15:24+09:00 PR #11 의 ④ 봇 리뷰: 블로커 0 · 지적 1(저장으로 최신 값을 받은 뒤에도 걸려 있던 다시 읽기가 돎) → 사용자 A-2(고침) → 작업 세션에 수정 지시
 - 2026-12-24T15:26+09:00 작업 세션 ④ 지적 처리(vitest 1184 · cargo test 64) → pos-boss 가 고친 곳을 읽고 ① 전체를 다시 돌려 통과 → 커밋 승인 요청
 - 2026-12-24T15:26+09:00 사용자 "커밋해" → 커밋 · PR #11 푸시
+- 2026-12-24T15:28+09:00 사용자 승인 → `main` 머지(`fc02cc5`) · 푸시, 보고서 stable
 
 [^spec]: SPEC-settings-order 14장
