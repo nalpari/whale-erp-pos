@@ -21,7 +21,7 @@ export interface OrderSettings {
   autoCancelMinutes: OrderSettingMinutes;
   /** 고객이 고를 수 있는 가장 빠른 도착 시간(분). 고객 앱이 쓴다. */
   arrivalMinMinutes: OrderSettingMinutes;
-  /** 저장된 픽업번호 번호대. 바꾸면 다음 날 0시부터 쓴다. */
+  /** 저장된 픽업번호 번호대. 오늘 나간 픽업번호가 없으면 바로, 있으면 다음 날 0시부터 쓴다. */
   pickupRange: PickupRange;
 }
 
@@ -77,6 +77,8 @@ export interface MockOrderSettingsOptions {
   shouldFail?: (kind: "load" | "save") => boolean;
   /** 처음 번호대(저장된 값 · 오늘 값 모두). 기본 900 ~ 999. 픽업번호를 #1부터 보던 기존 테스트가 쓴다. */
   pickupRange?: PickupRange;
+  /** 그 시각의 날에 픽업번호가 나갔는지. 모의 주문 서버가 알려 준다. 기본은 안 나감. */
+  hasIssuedToday?: (now: number) => boolean;
 }
 
 /** 모의 구현. current()는 모의 주문 서버가 새 주문의 autoCancelAt · 픽업번호를 정할 때 쓴다(서버 안에서 같은 값을 본다). */
@@ -90,6 +92,7 @@ export function createMockOrderSettingsApi(
     delayMs = 300,
     shouldFail = () => false,
     pickupRange = DEFAULT_PICKUP_RANGE,
+    hasIssuedToday = () => false,
   } = options;
   let stored: OrderSettings = {
     ...DEFAULT_ORDER_SETTINGS,
@@ -97,7 +100,7 @@ export function createMockOrderSettingsApi(
   };
   let active: PickupRange = { ...pickupRange };
   let activeDay = startOfDay(Date.now());
-  // 서버는 0시가 지나면 저장된 번호대를 오늘 번호대로 삼는다(실서버는 한국 날짜 0시, 모의는 PC 로컬 0시로 흉내 낸다). 저장보다 먼저 넘겨야 그날 저장한 값이 그날 바로 쓰이지 않는다.
+  // 서버는 0시가 지나면 저장된 번호대를 오늘 번호대로 삼는다(실서버는 한국 날짜 0시, 모의는 PC 로컬 0시로 흉내 낸다). 저장보다 먼저 넘겨야 지난 날에 잡힌 예약이 빠지지 않는다.
   function rollDay(now = Date.now()) {
     const today = startOfDay(now);
     if (today === activeDay) return;
@@ -144,14 +147,19 @@ export function createMockOrderSettingsApi(
         if (pickupRangeError(pickupRange)) {
           throw new Error("모의 서버: 잘못된 번호대");
         }
-        rollDay();
+        const now = Date.now();
+        rollDay(now);
+        // 오늘 나간 번호가 없으면 새 번호대를 바로 쓴다. 분 값만 저장할 때는 잡힌 예약을 당기지 않는다.
+        if (changes.pickupRange && !hasIssuedToday(now)) {
+          active = { ...pickupRange };
+        }
         // 읽기 응답(오늘 번호대 포함)을 그대로 넘겨도 저장할 칸만 골라 둔다.
         stored = {
           autoCancelMinutes,
           arrivalMinMinutes,
           pickupRange: { ...pickupRange },
         };
-        return snapshot();
+        return snapshot(now);
       }),
     current: snapshot,
   };

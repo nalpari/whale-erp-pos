@@ -381,6 +381,33 @@ describe("모의 서버", () => {
       }
     });
 
+    it("오늘 나간 번호가 없으면 바꾼 번호대를 첫 주문부터 쓴다", async () => {
+      const backend = createMockOrderBackend({ delayMs: 0 });
+      await backend.orderSettingsApi.save({
+        pickupRange: { start: 300, end: 399 },
+      });
+      backend.dev.addOrders(2);
+      expect(await numbers(backend)).toEqual([300, 301]);
+    });
+
+    it("어제만 번호가 나갔으면 0시 직후 저장한 번호대가 바로 적용된다", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(2026, 11, 9, 23, 59));
+        const backend = createMockOrderBackend({ delayMs: 0 });
+        backend.dev.addOrders(1);
+        vi.setSystemTime(new Date(2026, 11, 10, 0, 1));
+        const saved = await backend.orderSettingsApi.save({
+          pickupRange: { start: 300, end: 399 },
+        });
+        expect(saved.pickupRangeStartsOn).toBeNull();
+        backend.dev.addOrders(1);
+        expect((await numbers(backend))[1]).toBe(300);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("0시 직전에 몰려 주문 시각이 1ms씩 밀려도, 번호는 서버 시계의 날로 매기고 0시 뒤 첫 건은 새 번호대 시작이다", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -389,6 +416,7 @@ describe("모의 서버", () => {
           delayMs: 0,
           pickupRange: { start: 100, end: 199 },
         });
+        backend.dev.addOrders(1);
         await backend.orderSettingsApi.save({
           ...backend.orderSettingsApi.current(),
           pickupRange: { start: 900, end: 999 },
@@ -396,10 +424,10 @@ describe("모의 서버", () => {
         // 시계는 23:59:59.999에 멈춰 있다. 두 번째 주문의 정렬용 시각은 1ms 밀려 다음 날 0시가 되지만, 실제로는 아직 0시 전이다.
         vi.setSystemTime(new Date(2026, 11, 9, 23, 59, 59, 999));
         backend.dev.addOrders(2);
-        expect(await numbers(backend)).toEqual([100, 101]);
+        expect(await numbers(backend)).toEqual([100, 101, 102]);
         vi.setSystemTime(new Date(2026, 11, 10, 0, 0, 1));
         backend.dev.addOrders(1);
-        expect((await numbers(backend))[2]).toBe(900);
+        expect((await numbers(backend))[3]).toBe(900);
       } finally {
         vi.useRealTimers();
       }
@@ -413,11 +441,11 @@ describe("모의 서버", () => {
           delayMs: 0,
           pickupRange: { start: 100, end: 199 },
         });
+        backend.dev.addOrders(1);
         await backend.orderSettingsApi.save({
           ...backend.orderSettingsApi.current(),
           pickupRange: { start: 900, end: 999 },
         });
-        backend.dev.addOrders(1);
         // 시계를 읽을 때마다 1ms씩 가게 해, 주문 하나를 만드는 동안 0시를 넘기게 한다.
         let t = new Date(2026, 11, 9, 23, 59, 59, 998).getTime();
         const now = vi.spyOn(Date, "now").mockImplementation(() => t++);

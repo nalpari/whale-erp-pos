@@ -63,6 +63,9 @@ function typeRange(name: string, digits: string) {
   fireEvent.click(within(pad).getByRole("button", { name: K.confirm }));
 }
 
+// 「내일 0시부터」를 보려면 오늘 픽업번호가 이미 나가 있어야 한다.
+const ISSUED = { hasIssuedToday: () => true };
+
 function mountShell(
   accountType: Session["accountType"],
   api: ReturnType<typeof createMockOrderSettingsApi>,
@@ -117,7 +120,7 @@ describe("주문설정 화면", () => {
   it.each(["store", "master"] as const)(
     "%s 계정도 두 값을 바꿀 수 있고, 다시 열면 서버 값이 보인다",
     async (accountType) => {
-      const api = createMockOrderSettingsApi({ delayMs: 0 });
+      const api = createMockOrderSettingsApi({ delayMs: 0, ...ISSUED });
       const save = vi.spyOn(api, "save");
       const view = mountShell(accountType, api);
       await screen.findByText(T.title);
@@ -218,6 +221,7 @@ describe("주문설정 화면", () => {
     // 서버 응답이 오지 않는 저장. stored가 있으면 서버에는 반영된 것으로 본다.
     function timeoutApi(failReload: () => boolean, storeOnServer: boolean) {
       const server = createMockOrderSettingsApi({
+        ...ISSUED,
         delayMs: 0,
         shouldFail: (kind) => kind === "load" && failReload(),
       });
@@ -457,15 +461,146 @@ describe("주문설정 화면", () => {
             setTimeout(() => resolve(value), delayMs);
           }),
       );
+      // 저장 응답은 저장을 받은 때의 server 값이다. 시간 초과를 보려면 save를 바꿔 끼운다.
+      const save = vi.fn(() => Promise.resolve({ ...server }));
       render(
-        <OrderSettingsScreen
-          onSavingChange={() => {}}
-          api={{ load, save: vi.fn() }}
-        />,
+        <OrderSettingsScreen onSavingChange={() => {}} api={{ load, save }} />,
       );
       await tick(0);
-      return { server, load };
+      return { server, load, save };
     }
+
+    // PC 시계가 서버보다 빠른 상황: 저장 응답의 적용일이 PC의 오늘이다.
+    const noon = new Date(2026, 11, 9, 12, 0);
+    const saveRange = () => {
+      typeRange(T.pickupRange.start, "100");
+      fireEvent.click(saveButton());
+    };
+    const saveMinutes = () => fireEvent.click(radio(T.autoCancel.label, 5));
+
+    it.each([
+      ["번호대", saveRange],
+      ["분 값", saveMinutes],
+    ])(
+      "%s 저장 응답이 오늘 것이면 30초 뒤 다시 읽어 안내를 지운다",
+      async (_, act_) => {
+        vi.useFakeTimers();
+        try {
+          const { server, load } = await mountAt(noon);
+          server.pickupRangeStartsOn = "2026-12-09";
+          act_();
+          await tick(0);
+          server.activePickupRange = next;
+          server.pickupRangeStartsOn = null;
+          await tick(MIDNIGHT_RETRY_MS - 10);
+          expect(load).toHaveBeenCalledTimes(1);
+          await tick(20);
+          await tick(10);
+          expect(load).toHaveBeenCalledTimes(2);
+          expect(screen.queryByText(pending)).toBeNull();
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    it("저장 시간 초과 뒤 다시 읽은 값이 오늘 것이면 30초 뒤 또 읽는다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { server, load, save } = await mountAt(noon);
+        save.mockImplementation(() => new Promise<never>(() => {}));
+        server.pickupRangeStartsOn = "2026-12-09";
+        saveMinutes();
+        await tick(REQUEST_TIMEOUT_MS);
+        await tick(10);
+        expect(load).toHaveBeenCalledTimes(2);
+        server.activePickupRange = next;
+        server.pickupRangeStartsOn = null;
+        await tick(MIDNIGHT_RETRY_MS + 10);
+        await tick(10);
+        expect(load).toHaveBeenCalledTimes(3);
+        expect(screen.queryByText(pending)).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("저장 응답이 0시를 넘겨 오면 30초를 기다리지 않고 바로 다시 읽는다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { server, load, save } = await mountAt(
+          new Date(2026, 11, 9, 23, 59, 59, 900),
+        );
+        // 서버는 0시 전 값(적용일 = 내일)으로 답하고, 응답은 0시 뒤에 온다.
+        save.mockImplementation(() => {
+          const value = { ...server };
+          return new Promise((resolve) => setTimeout(resolve, 200, value));
+        });
+        saveMinutes();
+        server.activePickupRange = next;
+        server.pickupRangeStartsOn = null;
+        await tick(300);
+        await tick(10);
+        expect(load).toHaveBeenCalledTimes(2);
+        expect(screen.queryByText(pending)).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("시간 초과 뒤 다시 읽기가 0시를 넘기면 30초를 기다리지 않고 바로 또 읽는다", async () => {
+      vi.useFakeTimers();
+      try {
+        const midnight = new Date(2026, 11, 10).getTime();
+        const { server, load, save } = await mountAt(
+          new Date(midnight - REQUEST_TIMEOUT_MS - 300),
+          200,
+        );
+        await tick(200); // 첫 읽기 끝
+        save.mockImplementation(() => new Promise<never>(() => {}));
+        saveMinutes();
+        await tick(REQUEST_TIMEOUT_MS); // 0시 100ms 전: 다시 읽기 시작
+        expect(load).toHaveBeenCalledTimes(2);
+        server.activePickupRange = next;
+        server.pickupRangeStartsOn = null;
+        await tick(300); // 0시를 넘겨 옛 값이 온다
+        await tick(300);
+        expect(load).toHaveBeenCalledTimes(3);
+        expect(screen.queryByText(pending)).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("저장 응답이 내일 것이면 다시 읽지 않는다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { load } = await mountAt(noon);
+        saveMinutes();
+        for (let i = 0; i < 5; i += 1) await tick(MIDNIGHT_RETRY_MS + 10);
+        expect(load).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("다시 읽기를 기다리는 중에 저장 응답도 오늘 것이면 겹쳐 읽지 않고, 10번을 다시 센다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { load, save } = await mountAt(new Date(2026, 11, 10, 0, 1));
+        for (let i = 0; i < 3; i += 1) await tick(MIDNIGHT_RETRY_MS + 10);
+        await tick(10); // 도는 중인 읽기를 끝내야 선택지가 눌린다
+        const before = load.mock.calls.length;
+        expect(before).toBeGreaterThan(1);
+        saveMinutes();
+        await tick(0);
+        expect(save).toHaveBeenCalledTimes(1);
+        for (let i = 0; i < 40; i += 1) await tick(MIDNIGHT_RETRY_MS + 10);
+        expect(load).toHaveBeenCalledTimes(before + 10);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
 
     it("서버 날짜가 아직 안 넘어갔으면 30초 뒤 다시 읽어 안내를 지운다", async () => {
       vi.useFakeTimers();
@@ -562,6 +697,95 @@ describe("주문설정 화면", () => {
       }
     });
 
+    it("처음 열 때 어제 값이면 30초 뒤 다시 읽고, 안 넘어가면 10번에서 멈춘다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { load } = await mountAt(new Date(2026, 11, 10, 0, 1));
+        await tick(MIDNIGHT_RETRY_MS - 10);
+        expect(load).toHaveBeenCalledTimes(1);
+        await tick(20);
+        expect(load).toHaveBeenCalledTimes(2);
+        for (let i = 0; i < 40; i += 1) await tick(MIDNIGHT_RETRY_MS + 10);
+        expect(load).toHaveBeenCalledTimes(11); // 첫 읽기 + 다시 10번
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("처음 stale 뒤 다시 읽어도 넣는 중인 칸은 남는다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { server, load } = await mountAt(new Date(2026, 11, 10, 0, 1));
+        typeRange(T.pickupRange.start, "100");
+        server.activePickupRange = next;
+        server.pickupRangeStartsOn = null;
+        await tick(MIDNIGHT_RETRY_MS + 10);
+        await tick(10);
+        expect(load).toHaveBeenCalledTimes(2);
+        expect(screen.queryByText(pending)).toBeNull();
+        expect(field(T.pickupRange.start)).toHaveTextContent("100");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("처음 읽은 예약이 내일 것이면 다시 읽지 않는다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { load } = await mountAt(new Date(2026, 11, 9, 12, 0));
+        for (let i = 0; i < 5; i += 1) await tick(MIDNIGHT_RETRY_MS + 10);
+        expect(load).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("[다시 시도]로 읽은 값이 어제 것이어도 다시 읽는다", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 11, 10, 0, 1));
+        const load = vi
+          .fn()
+          .mockRejectedValueOnce(new Error("실패"))
+          .mockResolvedValue({
+            autoCancelMinutes: 15,
+            arrivalMinMinutes: 5,
+            pickupRange: next,
+            activePickupRange: today,
+            pickupRangeStartsOn: "2026-12-10",
+          });
+        render(
+          <OrderSettingsScreen
+            onSavingChange={() => {}}
+            api={{ load, save: vi.fn() }}
+          />,
+        );
+        await tick(0);
+        fireEvent.click(screen.getByRole("button", { name: T.retry }));
+        await tick(0);
+        await tick(MIDNIGHT_RETRY_MS + 10);
+        expect(load).toHaveBeenCalledTimes(3);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("첫 읽기 도중 0시가 지나 어제 값이 오면 30초를 기다리지 않고 바로 다시 읽는다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { load } = await mountAt(
+          new Date(2026, 11, 9, 23, 59, 59, 950),
+          100,
+        );
+        await tick(60); // 0시 지남, 첫 읽기는 아직
+        await tick(100); // 첫 읽기 끝
+        await tick(200);
+        expect(load).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("첫 읽기 도중 0시가 지나면 읽은 뒤 한 번 더 읽는다", async () => {
       vi.useFakeTimers();
       try {
@@ -646,7 +870,11 @@ describe("주문설정 화면", () => {
       await mount();
       expect(field(T.pickupRange.start)).toHaveTextContent("900");
       expect(field(T.pickupRange.end)).toHaveTextContent("999");
-      expect(screen.getByText(T.pickupRange.note)).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "키오스크 · 매대 주문 번호와 겹치지 않게 정합니다. 오늘 나간 픽업번호가 없으면 바로, 있으면 내일 0시부터 적용됩니다.",
+        ),
+      ).toBeInTheDocument();
       expect(saveButton()).toBeDisabled();
       expect(screen.queryByText(/로 바뀝니다/)).toBeNull();
     });
@@ -675,7 +903,9 @@ describe("주문설정 화면", () => {
     });
 
     it("저장하면 토스트와 「내일 0시부터」 안내를 보이고, 저장이 끝나기 전에는 칸과 [저장]을 막는다", async () => {
-      const api = await mount(createMockOrderSettingsApi({ delayMs: 50 }));
+      const api = await mount(
+        createMockOrderSettingsApi({ delayMs: 50, ...ISSUED }),
+      );
       const save = vi.spyOn(api, "save");
       typeRange(T.pickupRange.start, "300");
       typeRange(T.pickupRange.end, "399");
@@ -693,9 +923,19 @@ describe("주문설정 화면", () => {
       expect(saveButton()).toBeDisabled();
     });
 
+    it("오늘 나간 번호가 없으면 저장 즉시 새 값이고 안내가 없다", async () => {
+      await mount();
+      typeRange(T.pickupRange.start, "300");
+      typeRange(T.pickupRange.end, "399");
+      fireEvent.click(saveButton());
+      await screen.findByText(T.saved);
+      expect(field(T.pickupRange.start)).toHaveTextContent("300");
+      expect(screen.queryByText(/로 바뀝니다/)).toBeNull();
+    });
+
     it("300 ~ 399 저장 뒤 900 ~ 999로 되돌려 저장하면 「내일 0시부터」 안내가 사라진다", async () => {
       const save = vi.spyOn(logMessages, "orderSettingsPickupRangeSaved");
-      await mount();
+      await mount(createMockOrderSettingsApi({ delayMs: 0, ...ISSUED }));
       typeRange(T.pickupRange.start, "300");
       typeRange(T.pickupRange.end, "399");
       fireEvent.click(saveButton());
@@ -716,7 +956,7 @@ describe("주문설정 화면", () => {
       vi.useFakeTimers();
       try {
         vi.setSystemTime(new Date(2026, 11, 9, 23, 50));
-        const api = createMockOrderSettingsApi({ delayMs: 0 });
+        const api = createMockOrderSettingsApi({ delayMs: 0, ...ISSUED });
         const load = vi.spyOn(api, "load");
         render(<OrderSettingsScreen onSavingChange={() => {}} api={api} />);
         const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -763,6 +1003,7 @@ describe("주문설정 화면", () => {
         vi.setSystemTime(new Date(2026, 11, 9, 23, 50));
         let failLoad = false;
         const api = createMockOrderSettingsApi({
+          ...ISSUED,
           delayMs: 0,
           shouldFail: (kind) => kind === "load" && failLoad,
         });
@@ -799,7 +1040,7 @@ describe("주문설정 화면", () => {
     });
 
     it("번호대 저장 응답을 기다리는 동안에는 「내일 0시부터」 안내를 띄우지 않는다", async () => {
-      await mount(createMockOrderSettingsApi({ delayMs: 50 }));
+      await mount(createMockOrderSettingsApi({ delayMs: 50, ...ISSUED }));
       typeRange(T.pickupRange.start, "300");
       typeRange(T.pickupRange.end, "399");
       fireEvent.click(saveButton());
