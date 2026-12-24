@@ -150,14 +150,15 @@ export function OrderSettingsScreen({ api, onSavingChange }: Props) {
   // 실패하면 MIDNIGHT_RETRY_MS 뒤 다시 읽고, 성공하면 멈춘다(안 그러면 다음 0시까지 옛 안내가 남는다).
   // PC 시계가 서버보다 빠르면 읽기가 성공해도 어제 값이다(isStale). 그때도 다시 읽는다. 처음 읽은 값이 그럴 때도 이 길을 쓴다.
   const [retryWait, setRetryWait] = useState(false);
-  // 방금 받은 값이 stale이면 0시 다시 읽기를 30초 뒤로 건다. 이미 걸려 있으면 횟수만 새로 센다.
-  // 요청한 뒤 날이 바뀌었으면 걸지 않는다: 0시 타이머가 바로 다시 읽는다.
-  const retryIfStale = useCallback(
+  // 방금 받은 값에 다시 읽기를 맞춘다. stale이면 30초 뒤로 걸고(이미 걸려 있으면 횟수만 새로 센다), 최신이면 걸려 있던 것을 푼다.
+  // 요청한 뒤 날이 바뀌었으면 건드리지 않는다: 0시 타이머가 바로 다시 읽어야 한다.
+  const syncRetry = useCallback(
     (loaded: LoadedOrderSettings, requestedDay: number) => {
-      if (today() !== requestedDay || !isStale(loaded)) return;
-      staleRetriesRef.current = 1; // 여기서 예약하는 첫 번째 다시 읽기
-      setRetryWait(true);
-      setMidnightDue(true);
+      if (today() !== requestedDay) return;
+      const stale = isStale(loaded);
+      if (stale) staleRetriesRef.current = 1; // 여기서 예약하는 첫 번째 다시 읽기
+      setRetryWait(stale);
+      setMidnightDue(stale);
     },
     [],
   );
@@ -196,7 +197,7 @@ export function OrderSettingsScreen({ api, onSavingChange }: Props) {
         savedRef.current = loaded;
         setSettings(loaded);
         setDraft(loaded.pickupRange);
-        retryIfStale(loaded, requestedDay);
+        syncRetry(loaded, requestedDay);
       },
       (error: unknown) => {
         logFailure("load", error);
@@ -206,7 +207,7 @@ export function OrderSettingsScreen({ api, onSavingChange }: Props) {
     return () => {
       current = false;
     };
-  }, [api, reloadSeq, retryIfStale]);
+  }, [api, reloadSeq, syncRetry]);
 
   if (loadFailed) {
     return (
@@ -256,7 +257,7 @@ export function OrderSettingsScreen({ api, onSavingChange }: Props) {
         );
         // 토스트와 같은 렌더에서 풀어, 「저장되었습니다」가 보이는데 선택지가 아직 막혀 있는 틈을 없앤다.
         applyServer(loaded);
-        retryIfStale(loaded, requestedDay);
+        syncRetry(loaded, requestedDay);
         setSaving(false);
         setToast({ id: Date.now(), message: T.saved });
       },
@@ -277,7 +278,7 @@ export function OrderSettingsScreen({ api, onSavingChange }: Props) {
         }
         // 다시 읽는 동안에도 저장 중으로 두어 선택지 · 탭 이동을 막는다.
         reloadServer((loaded) => {
-          if (loaded) retryIfStale(loaded, requestedDay);
+          if (loaded) syncRetry(loaded, requestedDay);
           setSaving(false);
         });
       },

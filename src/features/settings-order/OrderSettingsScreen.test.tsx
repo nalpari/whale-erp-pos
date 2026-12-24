@@ -572,6 +572,46 @@ describe("주문설정 화면", () => {
       }
     });
 
+    it("첫 읽기가 옛 값이라 기다리는 중에 저장 응답이 최신이면 다시 읽지 않는다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { server, load, save } = await mountAt(
+          new Date(2026, 11, 10, 0, 1),
+        );
+        server.activePickupRange = next;
+        server.pickupRangeStartsOn = null;
+        saveMinutes();
+        await tick(0);
+        expect(save).toHaveBeenCalledTimes(1);
+        for (let i = 0; i < 5; i += 1) await tick(MIDNIGHT_RETRY_MS + 10);
+        expect(load).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("0시 다시 읽기가 실패해 기다리는 중에 저장 응답이 최신이면 더 읽지 않는다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { server, load, save } = await mountAt(
+          new Date(2026, 11, 9, 23, 59),
+        );
+        load.mockImplementationOnce(() => Promise.reject(new Error("실패")));
+        await tick(60_000 + 10);
+        await tick(10);
+        expect(load).toHaveBeenCalledTimes(2);
+        server.activePickupRange = next;
+        server.pickupRangeStartsOn = null;
+        saveMinutes();
+        await tick(0);
+        expect(save).toHaveBeenCalledTimes(1);
+        for (let i = 0; i < 5; i += 1) await tick(MIDNIGHT_RETRY_MS + 10);
+        expect(load).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("저장 응답이 내일 것이면 다시 읽지 않는다", async () => {
       vi.useFakeTimers();
       try {
