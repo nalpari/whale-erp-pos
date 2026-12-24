@@ -225,6 +225,37 @@ describe("같은 갱신 실패", () => {
 });
 
 describe("갱신 응답", () => {
+  it.each([
+    ["빈 accessToken", { accessToken: "" }],
+    ["빈 refreshToken", { refreshToken: "" }],
+    ["이미 지난 만료 시각", { accessTokenExpiresAt: "2000-01-01T00:00:00Z" }],
+  ])("%s 는 실패로 보고 90초 쉰다", async (_name, bad) => {
+    const t = setup();
+    t.server.refresh.mockResolvedValueOnce(
+      respond(200, {
+        accessToken: "access-2",
+        accessTokenExpiresAt: new Date(serverNow() + 27 * MIN).toISOString(),
+        refreshToken: null,
+        ...bad,
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(13 * MIN);
+    expect(t.server.refresh).toHaveBeenCalledTimes(1);
+    expect(logInfo).toHaveBeenCalledWith("토큰 갱신 실패: 상태 200");
+    await t.get();
+    expect(t.tokens()).toEqual(["access-1"]);
+  });
+
+  it("답이 오다 끊기면 90초 쉰 뒤 다시 한다", async () => {
+    const t = setup();
+    t.server.refresh.mockRejectedValueOnce(new TransportError("interrupted"));
+    await vi.advanceTimersByTimeAsync(13 * MIN);
+    expect(logInfo).toHaveBeenCalledWith("토큰 갱신 실패: 응답 도중 끊김");
+    expect(t.server.refresh).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.server.refresh).toHaveBeenCalledTimes(2);
+  });
+
   it("바뀐 refreshToken을 다음 갱신에 쓴다", async () => {
     const t = setup();
     t.server.refresh.mockResolvedValueOnce(

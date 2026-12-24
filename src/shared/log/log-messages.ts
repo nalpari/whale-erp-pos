@@ -38,11 +38,13 @@ const FAIL_REASON: Record<LoginFailReason, string> = {
   "bad-request": "잘못된 요청",
   "server-error": "서버 오류",
   network: "네트워크 등 오류",
+  interrupted: "응답 도중 끊김",
   "not-configured": "서버 주소 없음",
   "invalid-request": "보낼 수 없는 요청",
 };
 const REFRESH_FAILURE: Record<TransportFailure | "timeout", string> = {
   network: "연결 실패",
+  interrupted: "응답 도중 끊김",
   "not-configured": "서버 주소 없음",
   "invalid-request": "보낼 수 없는 요청",
   timeout: "시간 초과",

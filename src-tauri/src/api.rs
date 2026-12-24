@@ -23,6 +23,8 @@ pub struct ApiResponse {
 pub enum ApiFailure {
     Timeout,
     Network,
+    /// 연결은 됐는데 답을 다 받지 못했다. 서버가 요청을 처리했을 수 있다.
+    Interrupted,
     NotConfigured,
     InvalidRequest,
 }
@@ -43,6 +45,12 @@ fn target(base: &str, path: &str) -> Option<Url> {
     }
     let base = base.trim_end_matches('/');
     let root = Url::parse(base).ok()?;
+    // http는 토큰이 평문으로 나가므로 내 PC 서버만 받는다 (mocked-features.ts와 같은 규칙).
+    let local = matches!(root.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+    let secure = root.scheme() == "https" || (root.scheme() == "http" && local);
+    if !secure || !root.username().is_empty() || root.password().is_some() {
+        return None;
+    }
     let url = Url::parse(&format!("{base}{path}")).ok()?;
     let allowed = format!("{}{PATH_PREFIX}", root.path().trim_end_matches('/'));
     (url.origin() == root.origin() && url.path().starts_with(&allowed)).then_some(url)
@@ -94,8 +102,10 @@ fn failure(error: reqwest::Error) -> ApiFailure {
         ApiFailure::Timeout
     } else if error.is_builder() {
         ApiFailure::InvalidRequest
-    } else {
+    } else if error.is_connect() {
         ApiFailure::Network
+    } else {
+        ApiFailure::Interrupted
     }
 }
 
@@ -253,6 +263,46 @@ mod tests {
             let url = target(base, "/pickup/pos/x").unwrap();
             assert_eq!(url.as_str(), "http://127.0.0.1:1/base/pickup/pos/x");
             assert!(target(base, "/pickup/pos/../../../x").is_none(), "{base}");
+        }
+    }
+
+    #[test]
+    fn tells_a_dropped_response_from_a_failed_connection() {
+        // 요청을 받고 답 없이 끊는다.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.read(&mut [0u8; 4096]).ok();
+        });
+        // 본문을 보내다 끊는다.
+        let (cut, _seen) = serve("HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\n{}");
+        for base in [base, cut] {
+            let error = call(Some(&base), "POST", "/pickup/pos/x", None, None).unwrap_err();
+            assert_eq!(serde_json::to_string(&error).unwrap(), "\"interrupted\"");
+        }
+    }
+
+    #[test]
+    fn allows_http_only_for_this_pc() {
+        for base in [
+            "https://api.example.invalid",
+            "http://127.0.0.1:1",
+            "http://localhost:1",
+            "http://[::1]:1",
+        ] {
+            assert!(target(base, "/pickup/pos/x").is_some(), "{base}");
+        }
+        for base in [
+            "http://api.example.invalid",
+            "http://127.0.0.1.evil.invalid",
+            "http://localhost.evil.invalid",
+            "http://localhost@evil.invalid",
+            "https://user@api.example.invalid",
+            "ftp://127.0.0.1",
+        ] {
+            let result = call(Some(base), "GET", "/pickup/pos/x", None, None);
+            assert_eq!(result.unwrap_err(), ApiFailure::InvalidRequest, "{base}");
         }
     }
 

@@ -21,7 +21,12 @@ export interface ApiResponse {
 /** 4xx · 5xx 도 응답으로 돌려준다. 응답을 못 받았을 때만 거절한다. */
 export type Transport = (request: ApiRequest) => Promise<ApiResponse>;
 
-export type TransportFailure = "network" | "not-configured" | "invalid-request";
+export type TransportFailure =
+  | "network"
+  /** 연결은 됐는데 답을 다 받지 못했다. 서버가 요청을 처리했을 수 있다. */
+  | "interrupted"
+  | "not-configured"
+  | "invalid-request";
 
 export class TransportError extends Error {
   readonly kind: TransportFailure;
@@ -39,7 +44,9 @@ const sendByRust: Transport = async (request) => {
     // Rust는 고정된 종류 글자만 돌려준다 (api.rs). 그 밖의 값은 옮기지 않는다.
     if (error === "timeout") throw new RequestTimeoutError();
     throw new TransportError(
-      error === "not-configured" || error === "invalid-request"
+      error === "interrupted" ||
+        error === "not-configured" ||
+        error === "invalid-request"
         ? error
         : "network",
     );
@@ -54,6 +61,8 @@ const sendByFetch: Transport = async ({ method, path, token, body }) => {
     const response = await fetch(path, {
       method,
       headers,
+      // 토큰 · 본문이 다른 곳으로 따라가지 않게 한다 (api.rs와 같다).
+      redirect: "error",
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });

@@ -528,6 +528,7 @@ describe("로그인 실패 로그", () => {
 describe("보내지 못한 까닭은 로그에서 가린다", () => {
   it.each([
     ["network", "네트워크 등 오류"],
+    ["interrupted", "응답 도중 끊김"],
     ["not-configured", "서버 주소 없음"],
     ["invalid-request", "보낼 수 없는 요청"],
   ] as const)("%s", async (kind, text) => {

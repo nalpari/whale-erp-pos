@@ -21,6 +21,38 @@ describe("vite.config", () => {
     expect(() => run("build")).toThrow("매장용 빌드를 만들 수 없다");
   });
 
+  it.each([
+    "http://api.example.invalid",
+    "http://127.0.0.1.evil.invalid",
+    "http://localhost@evil.invalid",
+    "ftp://api.example.invalid",
+    "https://",
+  ])(
+    "주소 %s 는 시험용 빌드 · 개발 실행도 멈추고 주소를 찍지 않는다",
+    async (url) => {
+      const run = await load({ POS_API_BASE_URL: url });
+      for (const [command, mode] of [
+        ["build", "production"],
+        ["serve", "development"],
+      ] as const) {
+        expect(() => run(command, mode)).toThrow("POS_API_BASE_URL");
+        expect(() => run(command, mode)).not.toThrow(url);
+      }
+      expect(() => run("serve", "test")).not.toThrow();
+    },
+  );
+
+  it.each([
+    "http://127.0.0.1:18000",
+    "http://localhost",
+    "http://[::1]:3000/base",
+    URL_OK,
+  ])("주소 %s 는 된다", async (url) => {
+    const run = await load({ POS_API_BASE_URL: url });
+    expect(() => run("build")).not.toThrow();
+    expect(() => run("serve", "development")).not.toThrow();
+  });
+
   it("POS_BUILD 오타는 빌드를 멈춘다", async () => {
     const run = await load({ POS_BUILD: "Store" });
     expect(() => run("build")).toThrow("POS_BUILD");

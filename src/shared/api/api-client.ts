@@ -53,12 +53,14 @@ export function readTokens(
     const refreshToken = body.refreshToken ?? previous;
     if (
       typeof accessToken !== "string" ||
+      !accessToken ||
       typeof accessTokenExpiresAt !== "string" ||
-      typeof refreshToken !== "string"
+      typeof refreshToken !== "string" ||
+      !refreshToken
     )
       return null;
     const lifetime = tokenLifetimeMs(accessTokenExpiresAt, response.date);
-    if (Number.isNaN(lifetime)) return null;
+    if (!Number.isFinite(lifetime) || lifetime <= 0) return null;
     return { accessToken, accessTokenLifetimeMs: lifetime, refreshToken };
   } catch {
     return null;
@@ -119,16 +121,15 @@ export function createApiClient(transport: Transport): ApiClient {
     } catch (error) {
       if (current === connection) {
         const timedOut = error instanceof RequestTimeoutError;
-        // 답만 늦는 서버에 30초마다 보내면 10분 10번 한도에 걸린다. 연결 실패는 닿지 않았으니 쉬지 않는다.
-        if (timedOut) connection.retryAfter = Date.now() + COOLDOWN_MS;
-        logFailure(
-          connection,
-          timedOut
-            ? "timeout"
-            : error instanceof TransportError
-              ? error.kind
-              : "network",
-        );
+        const failure = timedOut
+          ? "timeout"
+          : error instanceof TransportError
+            ? error.kind
+            : "network";
+        // 서버에 닿았을 수 있는데 30초마다 보내면 10분 10번 한도에 걸린다. 연결 실패는 닿지 않았으니 쉬지 않는다.
+        if (failure === "timeout" || failure === "interrupted")
+          connection.retryAfter = Date.now() + COOLDOWN_MS;
+        logFailure(connection, failure);
       }
       throw error;
     }

@@ -5,7 +5,10 @@ import { defineConfig } from "vitest/config";
 // 나중에 @types/node를 추가하면 이 지시어가 "사용되지 않음" 오류를 내므로 함께 지운다.
 // @ts-expect-error @types/node가 없어 node:process 타입을 찾지 못한다
 import process from "node:process";
-import { storeBuildProblems } from "./src/app/mocked-features.ts";
+import {
+  isAllowedServerUrl,
+  storeBuildProblems,
+} from "./src/app/mocked-features.ts";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -26,6 +29,11 @@ export default defineConfig(({ command, mode }) => {
     if (problems.length > 0)
       throw new Error(`매장용 빌드를 만들 수 없다. ${problems.join(" / ")}`);
   }
+  // 시험용 빌드 · 개발 실행도 같다. 테스트는 늘 모의 서버라 보지 않는다.
+  if (mode !== "test" && apiBaseUrl && !isAllowedServerUrl(apiBaseUrl))
+    throw new Error(
+      "POS_API_BASE_URL은 https 주소여야 한다 (http는 127.0.0.1 · localhost · [::1]만)",
+    );
   return {
     plugins: [react(), tailwindcss()],
 

@@ -82,6 +82,8 @@ describe("매장용 빌드 검사 (계획 4.3)", () => {
     "https://api.example.invalid/x?a=1",
     "https://api.example.invalid#x",
     "https://user@api.example.invalid",
+    "http://127.0.0.1:18000",
+    "http://localhost",
     "HTTPS ://api.example.invalid",
   ])("Rust가 못 쓰는 주소 %j 는 거부한다", (url) => {
     expect(storeBuildProblems(url, [])).not.toEqual([]);

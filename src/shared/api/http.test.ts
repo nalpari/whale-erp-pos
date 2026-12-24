@@ -36,7 +36,12 @@ describe("앱: Rust 명령으로 보낸다", () => {
     await expect(createTransport()(REQUEST)).rejects.toBeInstanceOf(
       RequestTimeoutError,
     );
-    for (const kind of ["network", "not-configured", "invalid-request"]) {
+    for (const kind of [
+      "network",
+      "interrupted",
+      "not-configured",
+      "invalid-request",
+    ]) {
       core.invoke.mockRejectedValueOnce(kind);
       await expect(createTransport()(REQUEST)).rejects.toMatchObject({
         name: "TransportError",
@@ -80,6 +85,19 @@ describe("브라우저 개발: fetch로 같은 모양을 돌려준다", () => {
         },
       }),
     );
+  });
+
+  it("리다이렉트를 따라가지 않는다", async () => {
+    core.tauri = false;
+    const fetchMock = vi.fn<typeof fetch>(async () => {
+      throw new TypeError("redirect");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(createTransport()(REQUEST)).rejects.toMatchObject({
+      kind: "network",
+    });
+    expect(fetchMock.mock.calls[0][1]?.redirect).toBe("error");
   });
 
   it("연결 실패는 TransportError(network), 시간 초과는 RequestTimeoutError", async () => {

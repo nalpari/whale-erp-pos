@@ -180,6 +180,15 @@ describe("오류 대응 (계획 6.2)", () => {
     );
   });
 
+  it.each([
+    { accessToken: "" },
+    { refreshToken: "" },
+    { accessTokenExpiresAt: "2000-01-01T00:00:00Z" },
+  ])("쓸 수 없는 토큰 %j 는 서버 오류", async (bad) => {
+    const t = setup(respond(200, { ...BODY, ...bad }));
+    await expect(login(t.api)).rejects.toBeInstanceOf(ServerError);
+  });
+
   it("연결 실패는 그대로 던진다", async () => {
     const t = setup();
     t.transport.mockRejectedValue(new TransportError("network"));
