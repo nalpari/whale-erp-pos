@@ -3,7 +3,7 @@ type: Task Report
 title: T30 실제 API 2차 — 주문설정
 description: 주문설정 화면의 읽기 · 저장을 모의 서버에서 실제 API로 바꾸고, 바뀐 칸만 저장하게 한다.
 tags: [api, settings-order, network]
-status: draft
+status: stable
 generated:
   by: claude-code/claude-opus-5-6
   at: 2026-12-24T13:34:00+09:00
@@ -17,6 +17,9 @@ sources:
   - id: task
     resource: plane:WHALEERPPO-63
     title: T30. 주문설정 실제 API 연결
+verified:
+  - by: human:yjnoh
+    at: 2026-12-24T14:04:35+09:00
 ---
 
 # 목표
@@ -75,6 +78,7 @@ sources:
 - 2026-12-24T13:57+09:00 사용자 실제 창 확인(A1 ~ A4, app.log로 확인) · 번호대 적용 시점 결정(A-1) → 커밋 · PR 승인(B-1)
 - 2026-12-24T14:02+09:00 PR #10 의 ④ 봇 리뷰: 블로커 0 · 지적 4 → 사용자 A-1(키패드 1건만 고침, 3건은 답글) · B-1(번호대 적용 시점 작업 WHALEERP-839 · WHALEERPPO-68 등록)
 - 2026-12-24T14:03+09:00 작업 세션 ④ 지적 처리(vitest 1165 · cargo test 64) → pos-boss 가 고친 곳을 읽고 ① 전체를 다시 돌려 통과 → 커밋
+- 2026-12-24T14:04+09:00 사용자 승인 → `main` 머지(`44b5247`) · 푸시, 보고서 stable
 
 [^plan]: 구현 계획 4.2
 [^spec]: SPEC-settings-order 14장
