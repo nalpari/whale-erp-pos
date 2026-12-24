@@ -10,7 +10,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import type { ApiClient } from "../../shared/api/api-client";
 import type { AuthApi, Session } from "../../shared/api/auth";
+import type { SoundPlayer } from "../../shared/sound/sound-player";
 import type { LogApi } from "../../shared/log/log-api";
 import type { StoreStatusApi } from "../../shared/api/store-status";
 import { withTimeout } from "../../shared/api/with-timeout";
@@ -76,6 +78,10 @@ interface Props {
   windowApi: AppWindow;
   storeStatusApi: StoreStatusApi;
   authApi: AuthApi;
+  /** 실제 API를 쓸 때만 있다. 로그인 · 재개 뒤 토큰을 넘기고, 접속 만료를 알려 받는다. */
+  apiClient?: ApiClient;
+  /** 접속이 만료됐을 때 경고음을 낸다. */
+  sound?: SoundPlayer;
   tokenStore: TokenStore;
   printerApi: PrinterApi;
   printerSettingsStore: PrinterSettingsStore;
@@ -104,6 +110,8 @@ export function AppShellProvider({
   windowApi,
   storeStatusApi,
   authApi,
+  apiClient,
+  sound,
   tokenStore,
   printerApi,
   printerSettingsStore,
@@ -117,6 +125,16 @@ export function AppShellProvider({
     // 이미 세션을 받았으면 확인할 것이 없다.
     restoring: restoreSession !== undefined && initialSession === null,
   }));
+
+  // 토큰은 api-client가 가진다. 세션에 든 값은 여기서 넘기는 데만 쓴다 (계획 7장).
+  const handOverTokens = useCallback(
+    (session: Session) => {
+      const { accessToken, accessTokenLifetimeMs, refreshToken } = session;
+      if (accessTokenLifetimeMs !== undefined && refreshToken)
+        apiClient?.start({ accessToken, accessTokenLifetimeMs, refreshToken });
+    },
+    [apiClient],
+  );
 
   // 시작할 때 한 번만 확인한다. restoreSession은 거절하지 않지만, 혹시 거절해도 빈 화면에 갇히지 않게 null로 끝낸다.
   // 개발 모드 StrictMode는 effect를 두 번 돌리므로 요청을 ref에 두고 같이 쓴다. 두 번 보내면 토큰을 매번 바꾸는
@@ -139,12 +157,14 @@ export function AppShellProvider({
       return null;
     });
     restorePromiseRef.current.then((session) => {
-      if (!disposed) dispatch({ type: "restore-finished", session });
+      if (disposed) return;
+      if (session) handOverTokens(session);
+      dispatch({ type: "restore-finished", session });
     });
     return () => {
       disposed = true;
     };
-  }, []);
+  }, [handOverTokens]);
 
   // 창 상태: 최대화 여부를 따라가고, 마지막 크기 · 위치를 되살리며 저장한다 (스펙 2.5).
   const [maximized, setMaximized] = useState(false);
@@ -184,6 +204,20 @@ export function AppShellProvider({
   useEffect(() => {
     stateRef.current = state;
   });
+
+  // 쓰던 중 접속이 끝났다. 토큰이 이미 죽었으므로 "주문 중단"은 보내지 않는다 (계획 7장).
+  useEffect(
+    () =>
+      apiClient?.onExpired(() => {
+        const current = stateRef.current;
+        // 로그아웃하던 중이면 그대로 로그아웃으로 끝낸다.
+        if (current.dialog === "logout" && current.dialogPending) return;
+        dispatch({ type: "session-expired" });
+        sound?.playWarning();
+        tokenStore.clear().catch(logTokenError("삭제"));
+      }),
+    [apiClient, sound, tokenStore],
+  );
 
   // 진행 중인 토글 요청. 렌더를 기다리지 않고 바로 두 번 보내기를 막고,
   // 로그아웃 · 종료가 이 요청이 끝난 뒤에 "주문 중단"을 보내게 하려고 둔다.
@@ -249,12 +283,21 @@ export function AppShellProvider({
       case "logout":
         dispatch({ type: "dialog-confirmed" });
         // stopOrdersBestEffort는 거절하지 않지만, 어떤 예외가 나도 팝업이 처리 중으로 굳지 않게 finally로 로그아웃한다.
-        void stopOrdersBestEffort("logout").finally(() => {
-          logInfo(logMessages.loggedOut());
-          dispatch({ type: "logout" });
-          // 로그아웃하면 자동 로그인을 끈다 (스펙 3.4-3). 다시시작 · 프로그램 종료는 지우지 않는다(다음 실행 때 자동 로그인).
-          tokenStore.clear().catch(logTokenError("삭제"));
-        });
+        void stopOrdersBestEffort("logout")
+          .then(() => withTimeout(authApi.logout()))
+          .catch((error: unknown) => {
+            console.error(
+              "[auth] 로그아웃 요청 실패, 그대로 진행",
+              errorSummary(error),
+            );
+          })
+          .finally(() => {
+            apiClient?.stop();
+            logInfo(logMessages.loggedOut());
+            dispatch({ type: "logout" });
+            // 로그아웃하면 자동 로그인을 끈다 (스펙 3.4-3). 다시시작 · 프로그램 종료는 지우지 않는다(다음 실행 때 자동 로그인).
+            tokenStore.clear().catch(logTokenError("삭제"));
+          });
         return;
       case "restart": {
         dispatch({ type: "dialog-confirmed" });
@@ -286,6 +329,7 @@ export function AppShellProvider({
         void (async () => {
           if (loggedIn) {
             await stopOrdersBestEffort("exit");
+            apiClient?.stop();
             dispatch({ type: "logout-for-shutdown" });
           }
           // 창을 없애면 프로세스가 끝나므로, "앱 종료" 줄이 전달될 때까지 잠깐 기다린다. 로그가 막혀도 0.5초 뒤 종료한다.
@@ -304,7 +348,14 @@ export function AppShellProvider({
         return;
       }
     }
-  }, [sendAccepting, stopOrdersBestEffort, windowApi, tokenStore]);
+  }, [
+    sendAccepting,
+    stopOrdersBestEffort,
+    windowApi,
+    tokenStore,
+    authApi,
+    apiClient,
+  ]);
 
   const requestAccepting = useCallback(
     (next: boolean) => {
@@ -348,6 +399,7 @@ export function AppShellProvider({
     () => ({
       login: (session, remember) => {
         logInfo(logMessages.loginSucceeded(session.accountType));
+        handOverTokens(session);
         dispatch({ type: "login", session });
         // 점포번호 계정만 자동 로그인을 쓴다. 매장 프로그램 비밀번호는 저장하지 않고 재발급 토큰만 저장한다 (스펙 4장).
         if (
@@ -383,7 +435,7 @@ export function AppShellProvider({
       applyServerAccepting: (accepting, autoOff = false) =>
         dispatch({ type: "server-accepting", accepting, autoOff }),
     }),
-    [requestAccepting, confirmDialog, windowApi, tokenStore],
+    [requestAccepting, confirmDialog, windowApi, tokenStore, handOverTokens],
   );
 
   const value = useMemo(

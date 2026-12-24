@@ -43,7 +43,7 @@ vi.mock("@tauri-apps/plugin-log", () => {
 
 const STORE: Session = {
   accountType: "store",
-  store: { id: "s1", code: "ST000001", name: "시험 점포" },
+  store: { id: 1, code: "ST000001", name: "시험 점포" },
   accessToken: "t",
 };
 // 2026-11-19 15:00. 최근 한 달은 2026-10-19 ~ 2026-11-19.

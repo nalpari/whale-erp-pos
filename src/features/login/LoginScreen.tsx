@@ -14,10 +14,16 @@ const LOGIN_TABS = [
 interface Props {
   authApi: AuthApi;
   onLogin(session: Session, remember: boolean): void;
+  /** 화면 위쪽 안내 (접속 만료). */
+  notice?: string | null;
 }
 
-export function LoginScreen({ authApi, onLogin }: Props) {
-  const [tab, setTab] = useState<AccountType>("store");
+export function LoginScreen({ authApi, onLogin, notice }: Props) {
+  // 점포번호 로그인이 없으면(실제 API에 아직 없다) 그 탭을 숨긴다.
+  const tabs = authApi.loginWithStoreCode
+    ? LOGIN_TABS
+    : LOGIN_TABS.filter(({ id }) => id !== "store");
+  const [tab, setTab] = useState<AccountType>(tabs[0].id);
   // 처음 열릴 때만 기억한 점포코드로 채운다. 탭을 바꿔도 입력 중이던 값을 그대로 둔다 (스펙 3.2-4, 3.3).
   const [storeCode, setStoreCode] = useState(loadLastStoreCode);
 
@@ -28,9 +34,14 @@ export function LoginScreen({ authApi, onLogin }: Props) {
     >
       <div className="flex w-[30rem] max-w-full flex-col px-4">
         <h1 className="mb-10 text-center text-4xl font-bold">로그인</h1>
+        {notice && (
+          <p role="alert" className="mb-6 text-center text-lg text-red-600">
+            {notice}
+          </p>
+        )}
         <TabBar<AccountType>
           label="로그인 방식"
-          tabs={LOGIN_TABS}
+          tabs={tabs}
           activeId={tab}
           idPrefix="login"
           size="sub"

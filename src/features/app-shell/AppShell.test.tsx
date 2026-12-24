@@ -41,7 +41,7 @@ import { appShellReducer, createInitialState } from "./app-shell-state";
 
 const STORE: Session = {
   accountType: "store",
-  store: { id: "s1", code: "ST000001", name: "힘이나는커피생활 종로점" },
+  store: { id: 1, code: "ST000001", name: "힘이나는커피생활 종로점" },
   accessToken: "t",
 };
 
@@ -1138,7 +1138,7 @@ describe("자동 로그인 전체 흐름 (스펙 9장 4)", () => {
 describe("로그 확인 (SPEC-logging 3.1)", () => {
   const MASTER: Session = {
     accountType: "master",
-    store: { id: "s2", code: "ST000002", name: "본사" },
+    store: { id: 2, code: "ST000002", name: "본사" },
     accessToken: "t",
   };
 

@@ -3,7 +3,7 @@ import type { Session } from "../api/auth";
 import { canEditSetting } from "./permissions";
 
 const base: Omit<Session, "accountType"> = {
-  store: { id: "s1", code: "ST000001", name: "시험 점포" },
+  store: { id: 1, code: "ST000001", name: "시험 점포" },
   accessToken: "t",
 };
 

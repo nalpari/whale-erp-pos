@@ -3,6 +3,7 @@ import { ConfirmDialog } from "../../shared/ui/ConfirmDialog";
 import { Toast } from "../../shared/ui/Toast";
 import { LogViewerScreen } from "../log-viewer/LogViewerScreen";
 import { LoginScreen } from "../login/LoginScreen";
+import { SESSION_EXPIRED_MESSAGE } from "../login/login-texts";
 import { useOrdersOptional } from "../../shared/orders/orders-context";
 import { useAppShell } from "./AppShellContext";
 import {
@@ -24,6 +25,11 @@ export function AppShell() {
     <div className="flex h-screen flex-col overflow-hidden bg-white">
       {/* 팝업이 떠 있는 동안 뒤 화면은 Tab 키로도 닿지 않게 막는다. */}
       <div inert={dialog !== null} className="flex min-h-0 flex-1 flex-col">
+        {!__POS_STORE_BUILD__ && (
+          <p className="shrink-0 bg-amber-300 py-1 text-center text-base font-bold text-gray-900">
+            시험용 — 실제 주문을 받지 않습니다
+          </p>
+        )}
         <Header />
         <StatusBanners />
         <main className="flex min-h-0 flex-1 flex-col">
@@ -48,7 +54,11 @@ export function AppShell() {
                 className="flex-1"
               />
             ) : (
-              <LoginScreen authApi={authApi} onLogin={actions.login} />
+              <LoginScreen
+                authApi={authApi}
+                onLogin={actions.login}
+                notice={state.sessionExpired ? SESSION_EXPIRED_MESSAGE : null}
+              />
             )}
           </div>
         </main>

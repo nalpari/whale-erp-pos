@@ -11,16 +11,24 @@
 
 ## 지금 모의 구현인 곳
 
-- 로그인 · 자동 로그인 재개: `src/shared/api/auth.ts` (`createMockAuthApi`)
-- 주문받기 ON/OFF: `src/shared/api/store-status.ts` (`createMockStoreStatusApi`)
-- `src/app/App.tsx`가 개발 · 배포 구분 없이 항상 모의 구현을 쓴다. 그래서 지금 설치 파일은 테스트용이다.
-- 이후 태스크(T03 주문 수신, T08 · T09 · T13 등)도 모의 구현으로 먼저 만든다. 이 태스크에서 함께 바꾸거나, 각 태스크에서 바꾸는지 스펙 단계에서 정한다.
+- 웨일ERP 계정 로그인 · 자동 로그인 재개 · 로그아웃 · 토큰 갱신은 서버 주소(`POS_API_BASE_URL`)가 있으면 실제 API를 쓴다. 주소가 없으면 모두 모의 서버다.
+- 나머지 기능은 아직 모의다. 목록은 `src/app/mocked-features.ts`, 구성은 `src/app/create-apis.ts`.
+- 모의 기능이 남아 있으면 매장용 빌드(`POS_BUILD=store`)가 실패한다.
 
-## 정해야 하는 것 (스펙 단계)
+## 붙이는 순서 (2026-12-24 결정)
 
-- 서버 주소 · 환경(개발 · 운영) 구분 방법.
-- 토큰 만료 · 재발급 처리 (매장 PC는 며칠씩 켜져 있다, 설계 원칙 5).
-- 오류 응답을 기존 오류 종류(`InvalidCredentialsError`, `SessionExpiredError` 등)로 바꾸는 규칙.
+기능 하나씩 붙이고, 붙일 때마다 `src/app/mocked-features.ts`에서 뺀다.
+
+1. 통신 기본 · 웨일ERP 로그인 · 토큰 자동 갱신 (`docs/plans/PLAN-real-api-login.md`)
+2. 주문설정
+3. 주문받기 · 연결 신호
+4. 주문내역
+5. 품절 · 매장정보 · 점포번호 로그인
+6. 실시간 수신 · 접수
+
+## 정한 것
+
+서버 통신 방식, 점포번호 탭, 접속 만료 안내, 섞인 빌드 막기 등은 `docs/plans/PLAN-real-api-login.md` 14장에 있다. 서버 주소 · 환경 구분은 5장, 토큰 만료 · 갱신은 7장, 오류 대응은 6.2장이다.
 
 ## 완료 기준
 

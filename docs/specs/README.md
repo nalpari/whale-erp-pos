@@ -35,10 +35,10 @@
 
 | 모듈 id | API | Plane | 스펙 | 상태 |
 |---|---|---|---|---|
-| `pos-auth` | 로그인 · 재발급 · 로그아웃 | WHALEERP-830 · 831 | DC-APLOGN | 승인 (2026-12-23). 웨일ERP 계정 쪽 구현 중, 점포번호 계정은 1팀 답 대기 |
+| `pos-auth` | 로그인 · 재발급 · 로그아웃 | WHALEERP-830 · 831 | DC-APLOGN | 승인 (2026-12-23). 웨일ERP 계정 쪽 머지됨(2026-12-24, whale-erp-api PR #385), 점포번호 계정은 1팀 답 대기 |
 | `pos-subscription` | 구독 확인과 구독 종료 | WHALEERP-832 | DC-APSUBS | 승인 (2026-12-23). 3팀 구독 서비스 전에는 임시 구현 |
 | `pos-devices` | 연결 신호 · 주문받기 | WHALEERP-833 | DC-APHBAC | 승인 (2026-12-23). 자동으로 꺼진 이유 칸은 픽업 쪽 답 대기 |
-| `pos-order-settings` | 주문설정 | WHALEERP-834 | DC-APOSET | 승인 (2026-12-23) |
+| `pos-order-settings` | 주문설정 | WHALEERP-834 | DC-APOSET | 승인 (2026-12-23). 머지됨(2026-12-24, whale-erp-api PR #390) |
 | `pos-orders` | 주문내역 목록 · 상세 | WHALEERP-835 | DC-APHIST | 승인 (2026-12-23). 주문 모양 공용 변환은 픽업 쪽 답 대기 |
 | `pos-sold-out` | 메뉴품절 | WHALEERP-836 | DC-APSOLD | 설계 승인 (2026-12-23). 1팀 답 대기 |
 | `pos-store-info` | 매장정보 | WHALEERP-837 | DC-APSTRI | 설계 승인 (2026-12-23). 1팀 답 대기 |

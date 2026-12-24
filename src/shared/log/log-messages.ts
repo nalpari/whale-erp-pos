@@ -1,6 +1,7 @@
 // 로그에 남기는 문장을 만드는 곳. 개인정보(비밀번호 · 토큰 · 점포코드 · 웨일ERP 아이디 · PC 이름)가
 // 문장에 섞이지 않도록, 인자는 정해진 종류만 받고 표에 없는 값은 "알 수 없음"으로 바꾼다 (SPEC-logging 2.4).
 import type { AccountType } from "../api/auth";
+import type { TransportFailure } from "../api/http";
 import type { RemakeFault } from "../api/orders";
 import { errorSummary } from "../error-summary";
 
@@ -10,7 +11,13 @@ export type LoginFailReason =
   | "store-not-managed"
   | "password-not-set"
   | "locked"
-  | "network";
+  | "account-unavailable"
+  | "password-change-required"
+  | "login-busy"
+  | "rate-limited"
+  | "bad-request"
+  | "server-error"
+  | TransportFailure;
 export type AutoLoginResult =
   "success" | "expired-token-cleared" | "network-token-kept";
 
@@ -24,7 +31,23 @@ const FAIL_REASON: Record<LoginFailReason, string> = {
   "store-not-managed": "관리할 수 없는 점포",
   "password-not-set": "매장 프로그램 비밀번호 미설정",
   locked: "로그인 잠김",
+  "account-unavailable": "사용 제한 계정",
+  "password-change-required": "비밀번호 변경 필요",
+  "login-busy": "다른 처리와 겹침",
+  "rate-limited": "요청 제한",
+  "bad-request": "잘못된 요청",
+  "server-error": "서버 오류",
   network: "네트워크 등 오류",
+  interrupted: "응답 도중 끊김",
+  "not-configured": "서버 주소 없음",
+  "invalid-request": "보낼 수 없는 요청",
+};
+const REFRESH_FAILURE: Record<TransportFailure | "timeout", string> = {
+  network: "연결 실패",
+  interrupted: "응답 도중 끊김",
+  "not-configured": "서버 주소 없음",
+  "invalid-request": "보낼 수 없는 요청",
+  timeout: "시간 초과",
 };
 const AUTO_LOGIN: Record<AutoLoginResult, string> = {
   success: "성공",
@@ -120,6 +143,10 @@ export const logMessages = {
   loginFailed: (account: AccountType, reason: LoginFailReason) =>
     `로그인 실패: ${pick(ACCOUNT, account)}, ${pick(FAIL_REASON, reason)}`,
   loggedOut: () => "로그아웃",
+  /** 실패 종류나 상태 코드만 남긴다. 응답 본문 · 토큰은 받지 않는다. */
+  tokenRefreshFailed: (failure: TransportFailure | "timeout" | number) =>
+    `토큰 갱신 실패: ${typeof failure === "number" ? `상태 ${failure}` : pick(REFRESH_FAILURE, failure)}`,
+  sessionExpired: () => "접속 만료: 로그인 화면으로 감",
   autoLoginResumed: (result: AutoLoginResult) =>
     `자동 로그인 재개: ${pick(AUTO_LOGIN, result)}`,
   orderAcceptRequested: (accepting: boolean, ok: boolean) =>

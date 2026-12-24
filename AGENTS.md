@@ -26,7 +26,7 @@ It goes into real use first at the CEO's franchise store (pilot), then expands t
 
 - **Team**: 1 developer (the owner of this repository)
 - **Deadline**: real use at the pilot store in February 2027
-- **Current stage**: in development, everything against the mock server. Remaining development tasks are T15 auto-update · T16 installer · T17 real API, all waiting on outside decisions (T15: where to host update files · how to keep the signing key, T16: code-signing certificate, T17: backend PL meeting). Merged tasks are in `docs/okf/index.md`; progress log, remaining checks and next steps are in `docs/status.md`.
+- **Current stage**: in development. Only Whale ERP account login uses the real API; everything else runs on the mock server. T17 (real API) is being connected feature by feature. T15 auto-update · T16 installer wait on outside decisions (T15: where to host update files · how to keep the signing key, T16: code-signing certificate). Merged tasks are in `docs/okf/index.md`; progress log, remaining checks and next steps are in `docs/status.md`.
 - **Screen baseline**: screen spec v0.8 (`docs/references/pickup-order-screen-spec-v0.8-260717.pdf`). Screen layout follows this document as is. It is v0.8, so content may be added.
 
 ## Scope
@@ -233,7 +233,8 @@ Setup steps (Linux verified · Windows · macOS unverified) and building a test 
 - Rust must resolve to `~/.cargo/bin/cargo` (rustup) first. If the distro `/usr/bin/cargo` is picked up, use `export PATH="$HOME/.cargo/bin:$PATH"`.
 - On Linux the auto-login token is stored in Secret Service (gnome-keyring). If the keyring is locked, `pnpm tauri dev` hangs or shows an unlock prompt, and it may fail in headless environments such as SSH.
 - **Production installers are built on Windows.** Linux · macOS builds (`-setup.exe`, unsigned) are for testing.
-- The app currently always uses the mock server (`createMockAuthApi`, `createMockStoreStatusApi`) (`src/app/App.tsx`). Installers built before switching to the real API are for testing.
+- Without a server address every feature runs on the mock server. With `POS_API_BASE_URL` set, only the features already attached use the real API (now: Whale ERP account login); the rest are listed in `src/app/mocked-features.ts` (wired in `src/app/create-apis.ts`). Never write a server address into the repository.
+- Builds are test builds by default (a 「시험용」 banner stays at the top). `POS_BUILD=store` makes a store build and fails while any feature is still mocked or the address is missing or not https. See `docs/dev-setup.md`.
 
 ## Development rules
 
