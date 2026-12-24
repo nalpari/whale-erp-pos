@@ -35,3 +35,4 @@ okf_version: "0.2"
 * [T19 후속 도착 표시 정리](./2026-11-27-arrival-overdue.md) - 도착 문구를 보이는 분 기준으로 세고 60분부터 「1시간 이상 지남」, 카드 시각 갱신을 분 경계에 맞춘 작업 (WHALEERPPO-52)
 * [T17 실제 API 1차 — 웨일ERP 로그인](./2026-12-24-real-api-login.md) - 서버 통신 기본을 넣고 웨일ERP 계정 로그인 · 로그아웃 · 토큰 자동 갱신을 실제 API에 붙인 작업 (WHALEERPPO-18 · 61)
 * [T30 실제 API 2차 — 주문설정](./2026-12-24-real-api-order-settings.md) - 주문설정 읽기 · 저장을 실제 API에 붙이고 바뀐 칸만 저장하게 한 작업 (WHALEERPPO-63)
+* [T35 주문설정 — 번호대 바로 적용 안내](./2026-12-24-instant-number-range.md) - 번호대 설명 줄과 모의 서버를 새 적용 규칙에 맞추고, PC 시계가 빠를 때 남던 안내를 고친 작업 (WHALEERPPO-68)
