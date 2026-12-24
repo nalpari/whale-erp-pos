@@ -503,6 +503,27 @@ describe("주문설정 화면", () => {
       }
     });
 
+    it("키패드를 연 채 서버 값이 바뀌고 숫자를 안 바꾼 채 [확인]하면 새 값이 남는다", async () => {
+      vi.useFakeTimers();
+      try {
+        const { server } = await mountAt(new Date(2026, 11, 9, 23, 59));
+        fireEvent.click(field(T.pickupRange.start));
+        const changed = { start: 500, end: 599 };
+        server.pickupRange = changed;
+        server.activePickupRange = changed;
+        server.pickupRangeStartsOn = null;
+        await tick(60_000 + 10);
+        await tick(10);
+        fireEvent.click(screen.getByRole("button", { name: K.confirm }));
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(field(T.pickupRange.start)).toHaveTextContent("500");
+        expect(field(T.pickupRange.end)).toHaveTextContent("599");
+        expect(saveButton()).toBeDisabled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("0시 뒤에 새로 예약된 값이면 한 번만 읽고 끝난다", async () => {
       vi.useFakeTimers();
       try {

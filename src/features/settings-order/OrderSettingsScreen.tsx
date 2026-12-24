@@ -359,7 +359,9 @@ export function OrderSettingsScreen({ api, onSavingChange }: Props) {
           title={T.pickupRange[keypad.edge]}
           value={keypad.base[keypad.edge]}
           onConfirm={(value) => {
-            setDraft({ ...keypad.base, [keypad.edge]: value });
+            // 안 바꿨으면 그대로 둔다. 연 사이 따라간 새 값을 옛 값으로 되돌리지 않게.
+            if (value !== keypad.base[keypad.edge])
+              setDraft({ ...keypad.base, [keypad.edge]: value });
             setKeypad(null);
           }}
           onCancel={() => setKeypad(null)}
