@@ -79,11 +79,12 @@ Ubuntu 26.04.1 LTS에서 확인했다 (2026-11-16). 근거: [Tauri Prerequisites
 
 | 환경 변수 | 뜻 |
 |---|---|
-| `POS_API_BASE_URL` | 실제 API 주소. 없으면 모두 모의 서버. 있으면 붙인 기능(지금은 웨일ERP 계정 로그인 · 주문설정)만 실제 API. https만 받고 http는 내 PC(`127.0.0.1` · `localhost` · `[::1]`)만 된다. 어긋나면 개발 실행 · 빌드가 실패한다. **주소는 저장소에 적지 않는다** |
+| `POS_API_BASE_URL` | 실제 API 주소. 없으면 모두 모의 서버. 있으면 붙인 기능(지금은 웨일ERP 계정 로그인 · 주문설정 · 주문받기 · 연결 신호)만 실제 API. https만 받고 http는 내 PC(`127.0.0.1` · `localhost` · `[::1]`)만 된다. 어긋나면 개발 실행 · 빌드가 실패한다. **주소는 저장소에 적지 않는다** |
 | `POS_BUILD` | 비움 · `test` · `store`만 되고 다른 값은 빌드가 실패한다. 기본은 시험용. `store`를 넣으면 매장용이고, 모의 기능이 남아 있거나 주소가 없거나 https가 아니면 빌드가 실패한다 |
 
 - Windows PowerShell: `$env:POS_API_BASE_URL="<주소>"; pnpm tauri build` (시험용. 값은 그 창을 닫을 때까지 남는다). 매장용(`store`)은 모의 기능이 남아 있어 아직 실패한다.
 - 내 PC 서버: `POS_API_BASE_URL=http://127.0.0.1:<포트> pnpm tauri dev` (화면만: `pnpm dev`, Vite 프록시가 `/pickup/pos`를 넘긴다).
+- 프로그램은 한 PC에 하나만 켜진다(single-instance). 켜진 채로 `pnpm tauri dev`를 다시 돌리거나 실행 파일을 또 켜면 이미 켜진 창이 앞으로 온다. PC 두 대 확인은 한쪽을 `pnpm dev` 브라우저로 한다.
 - 개발 서버: 주소를 `.env.api-dev.local`(`.gitignore`의 `*.local`)에 `export POS_API_BASE_URL=…`로 적고, 실행 전에 셸에서 `. ./.env.api-dev.local`.
 - 주소는 Rust 빌드 때 굳는다(`option_env!`). 바꾸면 다시 빌드된다.
 

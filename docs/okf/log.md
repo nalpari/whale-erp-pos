@@ -1,5 +1,9 @@
 # 작업 보고서 변경 이력
 
+## 2026-12-31
+
+- T31 실제 API 3차 — 주문받기 · 연결 신호 보고서 추가 (`2026-12-31-real-api-accepting.md`, status: draft)
+
 ## 2026-12-24
 
 - T35 주문설정 — 번호대 바로 적용 안내 보고서 추가 · 사용자 승인 (`2026-12-24-instant-number-range.md`, status: stable)
