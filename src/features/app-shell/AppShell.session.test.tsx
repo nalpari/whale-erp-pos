@@ -49,6 +49,7 @@ function setup(
   const authApi = options.authApi ?? createMockAuthApi({ delayMs: 0 });
   const storeStatusApi = createMockStoreStatusApi({ delayMs: 0 });
   const setAccepting = vi.spyOn(storeStatusApi, "setAcceptingOrders");
+  const end = vi.spyOn(storeStatusApi, "end");
   const tokenStore = createMemoryTokenStore("saved");
   const sound = { ...createNoopSoundPlayer(), playWarning: vi.fn() };
   const fake = createFakeWindow();
@@ -77,6 +78,7 @@ function setup(
     apiClient,
     authApi,
     setAccepting,
+    end,
     tokenStore,
     sound,
     fake,
@@ -127,7 +129,7 @@ describe("토큰 넘김", () => {
 });
 
 describe("로그아웃 순서", () => {
-  it("주문 중단 → 로그아웃 API → 로그인 화면. API가 실패해도 진행한다", async () => {
+  it("신호 멈춤 → 로그아웃 API → 로그인 화면. 주문 중단은 보내지 않고, API가 실패해도 진행한다", async () => {
     const authApi = createMockAuthApi({ delayMs: 0 });
     const logout = vi
       .spyOn(authApi, "logout")
@@ -138,9 +140,10 @@ describe("로그아웃 순서", () => {
     chooseMenu("로그아웃", "로그아웃");
 
     await screen.findByRole("button", { name: "로그인" });
-    expect(t.setAccepting.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(t.end.mock.invocationCallOrder[0]).toBeLessThan(
       logout.mock.invocationCallOrder[0],
     );
+    expect(t.setAccepting).not.toHaveBeenCalled();
     expect(await t.tokenStore.load()).toBeNull();
     expect(screen.queryByText(EXPIRED)).not.toBeInTheDocument();
     vi.restoreAllMocks();
@@ -168,6 +171,7 @@ describe("접속 만료", () => {
     expect(screen.getByRole("button", { name: "로그인" })).toBeInTheDocument();
     expect(t.sound.playWarning).toHaveBeenCalledTimes(1);
     expect(t.setAccepting).not.toHaveBeenCalled();
+    expect(t.end).toHaveBeenCalled();
     await vi.waitFor(async () => expect(await t.tokenStore.load()).toBeNull());
   });
 

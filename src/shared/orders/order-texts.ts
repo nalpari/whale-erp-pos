@@ -18,6 +18,14 @@ export const ORDER_MESSAGES = {
 export const CONNECTION_LOST_BANNER =
   "인터넷 연결이 끊겼습니다. 새 주문을 받을 수 없습니다. 다시 연결하는 중…";
 
+/** 연결 신호가 정지한 빨간 띠 (T31, 2026-12-31 사용자 A-1). */
+export const HEARTBEAT_HALTED_BANNER =
+  "이 PC의 연결 신호가 멈췄습니다. 새 주문을 받을 수 없습니다. 프로그램을 다시시작해 주세요.";
+
+/** ON이던 PC가 409를 회복하면서 주문받기가 꺼진 빨간 띠 (T31, 2026-12-31 사용자). */
+export const RECOVERY_OFF_BANNER =
+  "서버와 다시 연결하면서 주문받기가 꺼졌습니다. 주문을 받으려면 주문받기를 켜 주세요.";
+
 /** 서버가 미접수 연속 2건으로 주문받기를 끈 빨간 띠 (Q54). */
 export const AUTO_OFF_BANNER =
   "접수하지 않은 주문 2건이 자동 취소되어 주문받기가 꺼졌습니다. 주문을 받으려면 주문받기를 켜 주세요.";

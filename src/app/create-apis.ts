@@ -10,6 +10,8 @@ import { createMockOrderBackend } from "../shared/api/orders";
 import { createMockPopularApi } from "../shared/api/popular";
 import { createMockSoldOutApi } from "../shared/api/soldout";
 import { createMockStoreInfoApi } from "../shared/api/store-info";
+import { createStoreStatusApi } from "../shared/api/store-status";
+import { createHttpStoreStatusWire } from "../shared/api/store-status-http";
 
 export function createApis(hasServer: boolean) {
   // 주문 · 실시간 연결 · 주문받기 · 주문내역, 그리고 서버 주소가 없을 때의 주문설정이 같은 모의 서버를 본다 (SPEC-order-sync 5장).
@@ -23,6 +25,9 @@ export function createApis(hasServer: boolean) {
           apiClient,
           authApi: createHttpAuthApi(transport, apiClient),
           orderSettingsApi: createHttpOrderSettingsApi(apiClient),
+          storeStatusApi: createStoreStatusApi(
+            createHttpStoreStatusWire(apiClient),
+          ),
         };
       })()
     : null;
@@ -30,7 +35,8 @@ export function createApis(hasServer: boolean) {
     apiClient: server?.apiClient,
     authApi: server?.authApi ?? createMockAuthApi(),
     backend,
-    storeStatusApi: backend.storeStatusApi,
+    // 주문 · 실시간 연결은 아직 모의다. 모의 사건은 신호를 당길 뿐이고 값은 서버의 답을 쓴다.
+    storeStatusApi: server?.storeStatusApi ?? backend.storeStatusApi,
     orderApi: backend.api,
     orderFeed: createMockOrderFeed(backend),
     historyApi: backend.historyApi,

@@ -2,12 +2,14 @@
 interface Props {
   accepting: boolean;
   pending: boolean;
+  disabled: boolean;
   onRequestChange(next: boolean): void;
 }
 
 export function OrderAcceptToggle({
   accepting,
   pending,
+  disabled,
   onRequestChange,
 }: Props) {
   return (
@@ -16,9 +18,9 @@ export function OrderAcceptToggle({
       role="switch"
       aria-checked={accepting}
       aria-label="주문 받기"
-      disabled={pending}
+      disabled={pending || disabled}
       onClick={() => onRequestChange(!accepting)}
-      className="flex h-12 items-center gap-3 rounded-lg px-3 text-lg font-bold hover:bg-white/10 disabled:cursor-wait disabled:opacity-60"
+      className={`flex h-12 items-center gap-3 rounded-lg px-3 text-lg font-bold hover:bg-white/10 ${pending ? "disabled:cursor-wait" : "disabled:cursor-default"} disabled:opacity-60`}
     >
       <span className={accepting ? "text-green-400" : "text-gray-400"}>
         주문 받기

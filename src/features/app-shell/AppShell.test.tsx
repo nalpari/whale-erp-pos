@@ -6,13 +6,15 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { TOAST_DURATION_MS } from "../../shared/ui/Toast";
 import { StrictMode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createMockAuthApi,
   MOCK_ACCOUNTS,
   type Session,
 } from "../../shared/api/auth";
+import { RunEndedError } from "../../shared/api/store-status";
 import type { StoreStatusApi } from "../../shared/api/store-status";
 import { restoreSession as realRestoreSession } from "../../shared/session/restore-session";
 import {
@@ -130,6 +132,11 @@ function openMoreMenu() {
 function toggle() {
   return screen.getByRole("switch", { name: "주문 받기" });
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("화면 틀 (스펙 2.1)", () => {
   it("로그인 전: 안내 문구만 보이고 토글 · 탭은 숨긴다", () => {
@@ -585,7 +592,7 @@ describe("로그아웃 (스펙 2.3)", () => {
       name: "로그아웃 하시겠습니까?",
     });
     expect(dialog).toHaveAccessibleDescription(
-      "주문 수신이 자동으로 중단됩니다.",
+      "주문 수신이 자동으로 중단됩니다. 다른 PC가 켜져 있으면 점포의 주문받기는 그대로입니다.",
     );
     expect(
       within(dialog)
@@ -598,7 +605,7 @@ describe("로그아웃 (스펙 2.3)", () => {
     expect(screen.getByText(STORE.store.name)).toBeInTheDocument();
   });
 
-  it("[로그아웃]이면 주문 중단 요청을 보낸 뒤 로그인 화면으로 간다", async () => {
+  it("[로그아웃]이면 신호를 멈추고 로그아웃한다. 주문 중단 · 종료 알림은 보내지 않는다", async () => {
     const server = createControlledStoreStatusApi();
     renderShell({ session: STORE, storeStatusApi: server.api });
 
@@ -608,22 +615,22 @@ describe("로그아웃 (스펙 2.3)", () => {
     const dialog = screen.getByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "로그아웃" }));
 
-    expect(server.api.setAcceptingOrders).toHaveBeenCalledWith(false);
-    // 요청 중에는 팝업 버튼을 다시 누를 수 없다
+    expect(server.api.end).toHaveBeenCalled();
+    // 처리 중에는 팝업 버튼을 다시 누를 수 없다
     expect(
       within(dialog).getByRole("button", { name: "로그아웃" }),
     ).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "취소" })).toBeDisabled();
-    await act(async () => server.last().resolve());
+    await screen.findByText("로그인 후 이용해주세요.");
 
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    expect(screen.getByText("로그인 후 이용해주세요.")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "로그인" })).toBeInTheDocument();
+    expect(server.api.setAcceptingOrders).not.toHaveBeenCalled();
+    expect(server.api.close).not.toHaveBeenCalled();
   });
 
   it("로그아웃 팝업도 초점이 [취소]에 있고, 처리 중에는 Escape로 닫히지 않는다", async () => {
-    const server = createControlledStoreStatusApi();
-    renderShell({ session: STORE, storeStatusApi: server.api });
+    renderShell({ session: STORE });
 
     fireEvent.click(
       within(openMoreMenu()).getByRole("menuitem", { name: "로그아웃" }),
@@ -634,11 +641,10 @@ describe("로그아웃 (스펙 2.3)", () => {
     fireEvent.keyDown(document, { key: "Escape" });
 
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
-    await act(async () => server.last().resolve());
-    expect(screen.getByText("로그인 후 이용해주세요.")).toBeInTheDocument();
+    await screen.findByText("로그인 후 이용해주세요.");
   });
 
-  it("ON 요청이 가는 중이면 그 요청이 끝난 뒤에 주문 중단을 보낸다", async () => {
+  it("ON 요청이 가는 중에 로그아웃하면 기다리지 않고, 늦은 결과는 버리며 다시 로그인하면 토글이 된다", async () => {
     const server = createControlledStoreStatusApi();
     renderShell({ session: STORE, storeStatusApi: server.api });
     fireEvent.click(toggle()); // ON 요청, 아직 응답 없음
@@ -651,33 +657,27 @@ describe("로그아웃 (스펙 2.3)", () => {
         name: "로그아웃",
       }),
     );
-    expect(server.calls.map((c) => c.accepting)).toEqual([true]);
-
-    await act(async () => server.calls[0].resolve());
-    expect(server.calls.map((c) => c.accepting)).toEqual([true, false]);
-    await act(async () => server.last().resolve());
-
-    expect(screen.getByText("로그인 후 이용해주세요.")).toBeInTheDocument();
+    await screen.findByText("로그인 후 이용해주세요.");
     await loginWithForm();
-    expect(toggle()).toHaveAttribute("aria-checked", "false");
     expect(toggle()).toBeEnabled();
+    fireEvent.click(toggle()); // 새 접속의 요청
+    expect(server.calls).toHaveLength(2);
+
+    await act(async () => server.calls[0]!.resolve());
+
+    expect(toggle()).toHaveAttribute("aria-checked", "false");
+    expect(toggle()).toBeDisabled(); // 새 요청은 아직 가는 중
+    await act(async () => server.calls[1]!.resolve());
+    expect(toggle()).toHaveAttribute("aria-checked", "true");
   });
 
-  it("주문 중단 요청이 실패해도 로그아웃한다", async () => {
+  it("로그인하면 새 실행을 시작한다", async () => {
     const server = createControlledStoreStatusApi();
-    renderShell({ session: STORE, storeStatusApi: server.api });
+    renderShell({ storeStatusApi: server.api });
 
-    fireEvent.click(
-      within(openMoreMenu()).getByRole("menuitem", { name: "로그아웃" }),
-    );
-    fireEvent.click(
-      within(screen.getByRole("alertdialog")).getByRole("button", {
-        name: "로그아웃",
-      }),
-    );
-    await act(async () => server.last().reject(new Error("x")));
+    await loginWithForm();
 
-    expect(screen.getByText("로그인 후 이용해주세요.")).toBeInTheDocument();
+    expect(server.api.begin).toHaveBeenCalledTimes(1);
   });
 
   it("다시 로그인하면 토글은 OFF, 탭은 주문접수로 시작한다", async () => {
@@ -695,7 +695,7 @@ describe("로그아웃 (스펙 2.3)", () => {
         name: "로그아웃",
       }),
     );
-    await act(async () => server.last().resolve());
+    await screen.findByText("로그인 후 이용해주세요.");
     await loginWithForm();
 
     expect(toggle()).toHaveAttribute("aria-checked", "false");
@@ -722,7 +722,7 @@ describe("프로그램 종료 (스펙 2.3, 2.4)", () => {
       name: "프로그램을 종료하시겠습니까?",
     });
     expect(dialog).toHaveAccessibleDescription(
-      "주문 수신이 자동으로 중단됩니다.",
+      "주문 수신이 자동으로 중단됩니다. 다른 PC가 켜져 있으면 점포의 주문받기는 그대로입니다.",
     );
     expect(
       within(dialog)
@@ -733,41 +733,28 @@ describe("프로그램 종료 (스펙 2.3, 2.4)", () => {
     expect(fakeWindow.win.exit).not.toHaveBeenCalled();
   });
 
-  it("[프로그램 종료]면 주문 중단 요청 뒤 로그아웃하고 프로그램을 끝낸다", async () => {
+  it("[프로그램 종료]면 종료 알림이 끝난 뒤 로그아웃하고 프로그램을 끝낸다. 주문 중단은 보내지 않는다", async () => {
     const server = createControlledStoreStatusApi();
+    let finishClose: () => void = () => {};
+    server.wire.close.mockImplementation(
+      () => new Promise<void>((resolve) => (finishClose = resolve)),
+    );
     const { fakeWindow } = renderShell({
       session: STORE,
       storeStatusApi: server.api,
     });
+    fireEvent.click(toggle()); // 진행 중인 토글은 기다리지 않는다
 
     clickShutdown();
     fireEvent.click(screen.getByRole("button", { name: "프로그램 종료" }));
 
-    expect(server.api.setAcceptingOrders).toHaveBeenCalledWith(false);
+    expect(server.api.close).toHaveBeenCalledTimes(1);
     expect(fakeWindow.win.exit).not.toHaveBeenCalled();
-    await act(async () => server.last().resolve());
+    await act(async () => finishClose());
 
     expect(screen.getByText("로그인 후 이용해주세요.")).toBeInTheDocument();
-    expect(fakeWindow.win.exit).toHaveBeenCalledTimes(1);
-  });
-
-  it("ON 요청이 가는 중이면 그 요청이 끝난 뒤에 주문 중단을 보내고 끝낸다", async () => {
-    const server = createControlledStoreStatusApi();
-    const { fakeWindow } = renderShell({
-      session: STORE,
-      storeStatusApi: server.api,
-    });
-    fireEvent.click(toggle());
-
-    clickShutdown();
-    fireEvent.click(screen.getByRole("button", { name: "프로그램 종료" }));
+    await waitFor(() => expect(fakeWindow.win.exit).toHaveBeenCalledTimes(1));
     expect(server.calls.map((c) => c.accepting)).toEqual([true]);
-    await act(async () => server.calls[0].resolve());
-    expect(server.calls.map((c) => c.accepting)).toEqual([true, false]);
-    expect(fakeWindow.win.exit).not.toHaveBeenCalled();
-    await act(async () => server.last().resolve());
-
-    expect(fakeWindow.win.exit).toHaveBeenCalledTimes(1);
   });
 
   it("프로그램 종료 팝업도 초점이 [취소]에 있다", () => {
@@ -778,8 +765,10 @@ describe("프로그램 종료 (스펙 2.3, 2.4)", () => {
     expect(screen.getByRole("button", { name: "취소" })).toHaveFocus();
   });
 
-  it("주문 중단 요청이 실패해도 끝낸다", async () => {
+  it("종료 알림이 실패해도 끝낸다", async () => {
     const server = createControlledStoreStatusApi();
+    server.wire.close.mockRejectedValue(new Error("x"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
     const { fakeWindow } = renderShell({
       session: STORE,
       storeStatusApi: server.api,
@@ -787,9 +776,8 @@ describe("프로그램 종료 (스펙 2.3, 2.4)", () => {
 
     clickShutdown();
     fireEvent.click(screen.getByRole("button", { name: "프로그램 종료" }));
-    await act(async () => server.last().reject(new Error("x")));
 
-    expect(fakeWindow.win.exit).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(fakeWindow.win.exit).toHaveBeenCalledTimes(1));
   });
 
   it("로그인 전에도 같은 팝업을 띄우고, 확인하면 요청 없이 끝낸다", async () => {
@@ -804,12 +792,16 @@ describe("프로그램 종료 (스펙 2.3, 2.4)", () => {
       fireEvent.click(screen.getByRole("button", { name: "프로그램 종료" }));
     });
 
-    expect(server.api.setAcceptingOrders).not.toHaveBeenCalled();
+    expect(server.api.close).not.toHaveBeenCalled();
     expect(fakeWindow.win.exit).toHaveBeenCalledTimes(1);
   });
 
   it("종료 처리 중에는 팝업이 그대로 잠겨 있고 Alt+F4로 다시 열리지 않는다", async () => {
     const server = createControlledStoreStatusApi();
+    let finishClose: () => void = () => {};
+    server.wire.close.mockImplementation(
+      () => new Promise<void>((resolve) => (finishClose = resolve)),
+    );
     const fakeWindow = createFakeWindow();
     let finishExit: () => void = () => {};
     fakeWindow.win.exit.mockImplementation(
@@ -826,7 +818,7 @@ describe("프로그램 종료 (스펙 2.3, 2.4)", () => {
     act(() => {
       fakeWindow.requestClose();
     });
-    await act(async () => server.last().resolve());
+    await act(async () => finishClose());
 
     // 로그아웃은 됐지만 종료가 끝날 때까지 팝업은 처리 중으로 남는다
     expect(fakeWindow.win.exit).toHaveBeenCalledTimes(1);
@@ -876,9 +868,10 @@ describe("프로그램 종료 (스펙 2.3, 2.4)", () => {
 
     clickShutdown();
     fireEvent.click(screen.getByRole("button", { name: "프로그램 종료" }));
-    await act(async () => server.last().resolve());
 
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+    );
     expect(screen.getByText("로그인 후 이용해주세요.")).toBeInTheDocument();
     clickShutdown();
     await act(async () => {
@@ -1061,6 +1054,19 @@ describe("appShellReducer restore-finished", () => {
 });
 
 describe("자동 로그인 전체 흐름 (스펙 9장 4)", () => {
+  it("StrictMode에서도 자동 로그인 뒤 새 실행은 한 번만 만든다", async () => {
+    const server = createControlledStoreStatusApi();
+    renderShell({
+      storeStatusApi: server.api,
+      restoreSession: async () => STORE,
+      strict: true,
+    });
+
+    await screen.findByRole("tab", { name: "주문접수" });
+
+    expect(server.api.begin).toHaveBeenCalledTimes(1);
+  });
+
   it("개발 모드 StrictMode에서도 시작 확인 요청은 한 번만 보낸다", async () => {
     const restoreSession = vi.fn(async () => STORE);
     renderShell({ restoreSession, strict: true });
@@ -1209,19 +1215,19 @@ describe("처리할 주문 경고 (스펙 2.3, Q04)", () => {
     [
       "다시시작",
       "다시시작하시겠습니까?",
-      "다시 켜면 주문받기가 꺼집니다.",
+      "다시 켜면 주문받기가 꺼집니다. 다른 PC가 켜져 있으면 점포의 주문받기는 그대로입니다.",
       WARN_RESTART,
     ],
     [
       "로그아웃",
       "로그아웃 하시겠습니까?",
-      "주문 수신이 자동으로 중단됩니다.",
+      "주문 수신이 자동으로 중단됩니다. 다른 PC가 켜져 있으면 점포의 주문받기는 그대로입니다.",
       WARN_END,
     ],
     [
       "프로그램 종료",
       "프로그램을 종료하시겠습니까?",
-      "주문 수신이 자동으로 중단됩니다.",
+      "주문 수신이 자동으로 중단됩니다. 다른 PC가 켜져 있으면 점포의 주문받기는 그대로입니다.",
       WARN_END,
     ],
   ])(
@@ -1293,7 +1299,7 @@ describe("다시시작 (스펙 2.4)", () => {
     expect(fakeWindow.win.restart).not.toHaveBeenCalled();
   });
 
-  it("[다시시작]이면 주문 중단을 보낸 뒤 프로그램을 다시 켠다. 자동 로그인 토큰은 지우지 않는다", async () => {
+  it("[다시시작]이면 종료 알림을 보낸 뒤 프로그램을 다시 켠다. 자동 로그인 토큰은 지우지 않는다", async () => {
     const server = createControlledStoreStatusApi();
     const tokenStore = createMemoryTokenStore();
     await tokenStore.save("refresh-1");
@@ -1306,25 +1312,60 @@ describe("다시시작 (스펙 2.4)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "다시시작" }));
 
-    expect(server.api.setAcceptingOrders).toHaveBeenCalledWith(false);
-    expect(fakeWindow.win.restart).not.toHaveBeenCalled();
-    await act(async () => server.last().resolve());
+    expect(server.api.close).toHaveBeenCalledTimes(1);
+    expect(server.api.setAcceptingOrders).not.toHaveBeenCalled();
     await waitFor(() =>
       expect(fakeWindow.win.restart).toHaveBeenCalledTimes(1),
     );
     expect(await tokenStore.load()).toBe("refresh-1");
   });
 
-  it("주문 중단이 실패해도 다시 켠다", async () => {
+  it.each([
+    ["로그인 전", undefined],
+    ["로그인 후", STORE],
+  ])(
+    "%s에 다시 켜지 못하면 토스트로 알리고, 저절로 사라진 뒤 다시 누르면 켜진다",
+    async (_name, session) => {
+      vi.useFakeTimers();
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const fakeWindow = createFakeWindow();
+      fakeWindow.win.restart.mockRejectedValueOnce(new Error("x"));
+      const server = createControlledStoreStatusApi();
+      renderShell({
+        windowApi: fakeWindow.win,
+        session,
+        storeStatusApi: server.api,
+      });
+      const restart = async () => {
+        clickRestart();
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: "다시시작" }));
+        });
+      };
+      const message =
+        "다시시작하지 못했습니다. 프로그램을 종료한 뒤 다시 켜 주세요.";
+
+      await restart();
+      expect(screen.getByRole("status")).toHaveTextContent(message);
+      act(() => vi.advanceTimersByTime(TOAST_DURATION_MS));
+      expect(screen.queryByText(message)).not.toBeInTheDocument();
+
+      await restart();
+      expect(fakeWindow.win.restart).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText(message)).not.toBeInTheDocument();
+    },
+  );
+
+  it("종료 알림이 실패해도 다시 켠다", async () => {
     const server = createControlledStoreStatusApi();
+    server.wire.close.mockRejectedValue(new Error("x"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
     const { fakeWindow } = renderShell({
       session: STORE,
       storeStatusApi: server.api,
     });
     clickRestart();
     fireEvent.click(screen.getByRole("button", { name: "다시시작" }));
-
-    await act(async () => server.last().reject(new Error("x")));
 
     await waitFor(() =>
       expect(fakeWindow.win.restart).toHaveBeenCalledTimes(1),
@@ -1341,24 +1382,97 @@ describe("다시시작 (스펙 2.4)", () => {
     await waitFor(() =>
       expect(fakeWindow.win.restart).toHaveBeenCalledTimes(1),
     );
-    expect(server.api.setAcceptingOrders).not.toHaveBeenCalled();
+    expect(server.api.close).not.toHaveBeenCalled();
   });
 
-  it("다시 켜지 못하면 팝업을 닫고, 서버에 보낸 주문 중단에 맞춰 토글도 OFF로 내린다", async () => {
+  it("다시 켜지 못하면 팝업을 닫고, 토글은 OFF로 두고 새 실행을 만든다", async () => {
     const fakeWindow = createFakeWindow();
     fakeWindow.win.restart.mockRejectedValue(new Error("x"));
-    renderShell({ windowApi: fakeWindow.win, session: STORE });
+    const server = createControlledStoreStatusApi();
+    renderShell({
+      windowApi: fakeWindow.win,
+      session: STORE,
+      storeStatusApi: server.api,
+    });
     fireEvent.click(toggle());
-    await waitFor(() =>
-      expect(toggle()).toHaveAttribute("aria-checked", "true"),
-    );
+    await act(async () => server.last().resolve());
+    expect(toggle()).toHaveAttribute("aria-checked", "true");
     clickRestart();
 
-    fireEvent.click(screen.getByRole("button", { name: "다시시작" }));
+    // act로 감싸 화면 반영 뒤의 effect까지 끝낸다. 팝업이 사라진 것만 기다리면 최신 상태를 담기 전에 토글을 눌러 무시된다.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "다시시작" }));
+    });
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(toggle()).toHaveAttribute("aria-checked", "false");
+    expect(server.api.begin).toHaveBeenCalledTimes(1);
+    fireEvent.click(toggle()); // 새 실행이라 다시 켤 수 있다
+    expect(server.calls).toHaveLength(2);
+  });
+});
+
+describe("연결 신호 정지 (T31)", () => {
+  const HALTED =
+    "이 PC의 연결 신호가 멈췄습니다. 새 주문을 받을 수 없습니다. 프로그램을 다시시작해 주세요.";
+
+  it("다시시작이 실패하면 새 실행을 만들고 정지 띠를 지운다", async () => {
+    const server = createControlledStoreStatusApi();
+    server.wire.heartbeat.mockRejectedValue(new RunEndedError());
+    const fakeWindow = createFakeWindow();
+    fakeWindow.win.restart.mockRejectedValueOnce(new Error("x"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    renderShell({
+      session: STORE,
+      storeStatusApi: server.api,
+      windowApi: fakeWindow.win,
+    });
+    await act(async () => void server.api.heartbeat());
+    expect(screen.getByText(HALTED)).toBeInTheDocument();
+
+    fireEvent.click(
+      within(openMoreMenu()).getByRole("menuitem", { name: "다시시작" }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "다시시작",
+      }),
+    );
 
     await waitFor(() =>
-      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+      expect(screen.queryByText(HALTED)).not.toBeInTheDocument(),
     );
+    expect(toggle()).toBeEnabled();
+  });
+
+  it("정지하면 닫을 수 없는 띠가 뜨고 토글은 OFF로 눌리지 않는다. 다시 로그인하면 풀린다", async () => {
+    const server = createControlledStoreStatusApi();
+    server.wire.heartbeat.mockRejectedValue(new RunEndedError());
+    renderShell({ session: STORE, storeStatusApi: server.api });
+    fireEvent.click(toggle());
+    await act(async () => server.last().resolve());
+    expect(toggle()).toHaveAttribute("aria-checked", "true");
+
+    await act(async () => void server.api.heartbeat());
+
+    const banner = screen.getByRole("alert");
+    expect(banner).toHaveTextContent(HALTED);
+    expect(within(banner).queryByRole("button")).toBeNull();
     expect(toggle()).toHaveAttribute("aria-checked", "false");
+    expect(toggle()).toBeDisabled();
+
+    fireEvent.click(
+      within(openMoreMenu()).getByRole("menuitem", { name: "로그아웃" }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "로그아웃",
+      }),
+    );
+    await screen.findByText("로그인 후 이용해주세요.");
+    await loginWithForm();
+
+    expect(screen.queryByText(HALTED)).not.toBeInTheDocument();
+    expect(toggle()).toBeEnabled();
   });
 });

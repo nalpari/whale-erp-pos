@@ -1,5 +1,7 @@
 // 주문 수신 · 재연결 · 상태 변경 요청을 한 곳에서 돌린다 (SPEC-order-sync 3장). React를 모른다.
 // OrdersProvider가 로그인 때 만들고 로그아웃 때 멈춘다.
+import { ServerError } from "../api/auth";
+import { TransportError } from "../api/http";
 import type { OrderFeed, OrderEvent } from "../api/order-feed";
 import type {
   Order,
@@ -8,8 +10,13 @@ import type {
   RemakeFault,
   RemakeItem,
 } from "../api/orders";
-import type { StoreStatusApi } from "../api/store-status";
+import type {
+  AutoOffReason,
+  HeartbeatOutcome,
+  StoreStatusApi,
+} from "../api/store-status";
 import { RequestTimeoutError, withTimeout } from "../api/with-timeout";
+import { errorSummary } from "../error-summary";
 import { logInfo } from "../log/log";
 import {
   logMessages,
@@ -75,8 +82,14 @@ export interface OrderSyncDeps {
   setConnection(connection: ConnectionState): void;
   /** 「서버 시각 − PC 시각」(ms)이 연결 신호로 1초 이상 달라졌을 때. 30분 기한 판단에만 쓴다 (T26). */
   setServerTimeOffset(offset: number): void;
-  /** 서버가 바꾼 주문받기를 헤더에 반영한다 (확인창 없음, 스펙 3.5-1). */
-  applyServerAccepting(accepting: boolean, autoOff: boolean): void;
+  /** 연결 신호의 답에 있는 주문받기를 헤더에 반영한다 (확인창 없음, 스펙 3.5-1). */
+  applyServerAccepting(
+    accepting: boolean,
+    reason: AutoOffReason | null,
+    recovered: boolean,
+  ): void;
+  /** 15초마다 알려 주는 것을 구독한다. */
+  subscribeHeartbeat(onTick: () => void): () => void;
   onNewOrder(order: Order): void;
   onAccepted(order: Order): void;
   /** 처음 주문 조회가 성공해 목록이 채워진 직후 한 번 (로그인 · 재시작 때 위젯을 펼칠지 정하는 데 쓴다, T25). */
@@ -130,10 +143,12 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
   // 어느 쪽이 먼저 끝나느냐에 따라 끊김 판단이 달라진다.
   const failures = { heartbeat: 0, fetch: 0 };
   let firstLoadDone = false;
-  let acceptingReconciled = false;
   let stopFeed: (() => void) | null = null;
   let feedToken = 0;
-  let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+  let stopHeartbeat: (() => void) | undefined;
+  // 이 수신이 보낸 신호가 진행 중인지. 겹쳐 기다리면 한 번의 실패를 두 번 센다.
+  let beating = false;
+  let beatAgain = false;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let reconnectDelay = RECONNECT_FIRST_MS;
@@ -160,10 +175,19 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
   const confirming = new Set<string>();
   let requestCounter = 0;
 
-  // 로그에는 요청 종류와 시간 초과 여부만 남긴다. 오류 본문은 남기지 않는다 (개인정보 규칙).
+  // 로그에는 요청 종류와 원인(오류 이름 · 상태 코드 · 전송 실패)만 남긴다. 오류 본문은 남기지 않는다 (개인정보 규칙).
   function logFailure(kind: SyncRequestKind, error: unknown) {
     void logInfo(
-      logMessages.syncRequestFailed(kind, error instanceof RequestTimeoutError),
+      logMessages.syncRequestFailed(
+        kind,
+        error instanceof RequestTimeoutError,
+        errorSummary(error).name,
+        error instanceof ServerError
+          ? error.status
+          : error instanceof TransportError
+            ? error.kind
+            : undefined,
+      ),
     );
   }
 
@@ -286,9 +310,10 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
       return;
     }
     if (event.type === "accepting-changed") {
-      const autoOff = event.reason === "auto-cancel-streak";
-      deps.applyServerAccepting(event.accepting, autoOff);
-      if (autoOff) deps.sound.playNewOrder(); // 알림음 한 번 (Q54)
+      // 사건의 값은 쓰지 않는다. 서버에 저장된 값은 신호의 답에 있다.
+      // 신호가 가는 중이거나 복구 중이면 기억했다가 뒤에 한 번 더 보낸다.
+      if (beating || connection !== "connected") beatAgain = true;
+      else void heartbeatTick();
       return;
     }
     afterCommit(deps.commit({ type: "received", order: event.order }));
@@ -346,37 +371,6 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
     if (first) deps.onFirstLoaded?.();
   }
 
-  /**
-   * 연결(처음 · 다시)이 된 직후 주문받기를 서버와 맞춘다.
-   * 처음 맞추기에 성공하기 전까지는 켤 때 OFF로 시작하는 규칙(Q03)이 우선이라 서버가 ON이면 OFF를 보내고 (11장 J),
-   * 그 뒤 다시 연결됐을 때는 서버가 되돌린 상태를 반영만 한다 (11장 I).
-   * 연결 성공 여부와는 따로 다룬다. 이 요청만 실패해도 "인터넷 끊김"으로 보지 않는다.
-   */
-  async function syncAcceptingSafely() {
-    try {
-      await syncAccepting();
-    } catch (error) {
-      if (!disposed) logFailure("accepting", error);
-    }
-  }
-
-  async function syncAccepting() {
-    const serverAccepting = await withTimeout(
-      deps.orderApi.getAcceptingOrders(),
-    );
-    if (disposed) return;
-    if (!acceptingReconciled) {
-      if (serverAccepting) {
-        await withTimeout(deps.storeStatusApi.setAcceptingOrders(false));
-        // 맞추는 사이 점원이 직접 켰다면 헤더도 서버처럼 OFF로 내려 둘이 어긋나지 않게 한다.
-        if (!disposed) deps.applyServerAccepting(false, false);
-      }
-      acceptingReconciled = true;
-    } else {
-      deps.applyServerAccepting(serverAccepting, false);
-    }
-  }
-
   // attemptReconnect가 바꾼 값을 읽는다. 호출 전에 좁혀진 타입에 가려지지 않게 함수로 둔다.
   const isConnected = () => connection === "connected";
 
@@ -416,14 +410,29 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
 
   async function runReconnectAttempt() {
     feedLostDuringAttempt = false;
+    // 지금 단계. 실패하면 이 이름으로 로그에 남긴다.
+    let step: SyncRequestKind | null = "connect";
     try {
       await openFeed();
       if (disposed) return;
+      step = "fetch";
       await load(!firstLoadDone);
-      await syncAcceptingSafely();
+      step = "heartbeat";
+      // 신호를 맨 뒤에 둔다: 주문을 받지 못하는 동안 "살아 있다"고 알리지 않는다.
+      const beat = await deps.storeStatusApi.heartbeat();
       if (disposed) return;
+      // 종료 알림 뒤(다시시작이 실패하기 전)에는 연결됨으로 돌리지 않고 다음 시도만 한다.
+      if (beat === "stopped") {
+        step = null; // 보내지 않은 것이라 요청 실패가 아니다.
+        throw new Error("연결 신호가 멈춤");
+      }
+      // 정지는 인터넷 끊김이 아니라 연결됨으로 돌리고 정지 안내만 남긴다.
+      if (beat !== "halted") applyHeartbeat(beat);
       // 시도하는 사이 연결이 또 끊겼으면 죽은 연결을 "연결됨"으로 믿지 않는다. 다음 시도로 넘긴다.
-      if (feedLostDuringAttempt) throw new Error("실시간 연결이 다시 끊김");
+      if (feedLostDuringAttempt) {
+        step = "connect";
+        throw new Error("실시간 연결이 다시 끊김");
+      }
       connection = "connected";
       failures.heartbeat = 0;
       failures.fetch = 0;
@@ -431,9 +440,10 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
       void logInfo(
         logMessages.connectionRestored((Date.now() - disconnectedAt) / 1000),
       );
+      sendAgain();
     } catch (error) {
       if (disposed) return;
-      logFailure("connect", error);
+      if (step) logFailure(step, error);
       closeFeed();
       reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS);
       scheduleReconnect();
@@ -458,30 +468,52 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
     return usable ? diff : 0;
   }
 
+  function applyHeartbeat(
+    beat: Exclude<HeartbeatOutcome, "stopped" | "halted">,
+  ) {
+    const offset = readServerOffset(beat.serverTime);
+    // 왕복 지연으로 몇 ms씩 흔들리는 값까지 반영하면 15초마다 앱 전체를 다시 그린다. 이상한 응답이면 폭과 상관없이 바로 0으로 되돌린다.
+    const changed = serverTimeIgnored
+      ? serverTimeOffset !== 0
+      : Math.abs(offset - serverTimeOffset) >= OFFSET_STEP_MS;
+    if (changed) {
+      serverTimeOffset = offset;
+      deps.setServerTimeOffset(offset);
+    }
+    if (!beat.overlappedToggle) {
+      deps.applyServerAccepting(
+        beat.accepting,
+        beat.autoOffReason,
+        beat.recovered === true,
+      );
+    }
+  }
+
   async function heartbeatTick() {
-    if (connection !== "connected") return;
+    if (connection !== "connected" || beating) return;
+    beating = true;
     try {
-      const response = await withTimeout(deps.orderApi.sendHeartbeat());
-      if (disposed) return;
+      const beat = await deps.storeStatusApi.heartbeat();
+      if (disposed || beat === "stopped" || beat === "halted") return;
       recordSuccess("heartbeat");
-      const offset = readServerOffset(response?.serverTime);
-      // 왕복 지연으로 몇 ms씩 흔들리는 값까지 반영하면 15초마다 앱 전체를 다시 그린다. 이상한 응답이면 폭과 상관없이 바로 0으로 되돌린다.
-      const changed = serverTimeIgnored
-        ? serverTimeOffset !== 0
-        : Math.abs(offset - serverTimeOffset) >= OFFSET_STEP_MS;
-      if (changed) {
-        serverTimeOffset = offset;
-        deps.setServerTimeOffset(offset);
-      }
+      applyHeartbeat(beat);
     } catch (error) {
       if (!disposed) recordFailure("heartbeat", error);
+    } finally {
+      beating = false;
+      sendAgain();
     }
+  }
+
+  function sendAgain() {
+    // 끊긴 동안에는 남겨 둔다. 복구가 함께 기다리던 옛 답일 수 있어 복구 뒤에 보낸다.
+    if (!beatAgain || disposed || connection !== "connected") return;
+    beatAgain = false;
+    void heartbeatTick();
   }
 
   async function pollTick() {
     if (connection !== "connected") return;
-    // 처음 맞추기에 실패했다면 다시 시도한다.
-    if (!acceptingReconciled) void syncAcceptingSafely();
     try {
       await load(false);
       if (disposed) return;
@@ -495,13 +527,15 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
 
   async function start() {
     void logInfo(logMessages.ordersStarted());
-    heartbeatTimer = setInterval(() => void heartbeatTick(), HEARTBEAT_MS);
+    const onTick = () => void heartbeatTick();
+    stopHeartbeat = deps.subscribeHeartbeat(onTick);
+    // 첫 신호는 실시간 연결 · 조회를 기다리지 않는다: 늦으면 헤더가 서버와 어긋난 채로 남는다.
+    void heartbeatTick();
     pollTimer = setInterval(() => void pollTick(), POLL_MS);
     try {
       await openFeed();
       if (disposed) return;
       await load(true);
-      await syncAcceptingSafely();
     } catch (error) {
       if (disposed) return;
       // 처음부터 연결하지 못하면 바로 "다시 연결 중"으로 보고 다시 시도한다.
@@ -515,7 +549,7 @@ export function createOrderSync(deps: OrderSyncDeps): OrderSync {
     disposed = true;
     timedOutAccepts.clear();
     unlistedAccepts.clear();
-    clearInterval(heartbeatTimer);
+    stopHeartbeat?.();
     clearInterval(pollTimer);
     clearTimeout(reconnectTimer);
     flushDropLog();

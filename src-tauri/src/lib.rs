@@ -1,7 +1,8 @@
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 mod api;
 mod auto_login;
+mod heartbeat;
 mod log_viewer;
 mod print_layout;
 mod printer;
@@ -12,7 +13,21 @@ mod system;
 pub fn run() {
     install_panic_hook();
     tauri::Builder::default()
+        // 맨 먼저 등록한다. 두 번째로 켠 프로그램은 창 · 로그 · 화면이 준비되기 전에 꺼져 자동 로그인도 신호도 보내지 않는다.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
         .plugin(build_log_plugin())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            // 로그인 여부는 모른다. 받을 화면이 없으면 아무 일도 없다.
+            heartbeat::start(heartbeat::INTERVAL, move || {
+                handle
+                    .emit_to("main", heartbeat::EVENT, ())
+                    .map_err(|e| e.to_string())
+            });
+            Ok(())
+        })
         // 본 창이 없어지면 위젯 창도 같이 닫는다. 안 그러면 위젯 창만 남아 프로그램이 끝나지 않는다 (T06 스펙 3.1).
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed)
@@ -45,6 +60,19 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+/// 이미 켜진 프로그램의 본 창을 앞으로 가져온다. 실패해도 첫 프로그램은 그대로 돈다.
+fn show_main_window(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        log::warn!("[single-instance] 본 창을 찾지 못함");
+        return;
+    };
+    for result in [window.unminimize(), window.show(), window.set_focus()] {
+        if let Err(e) = result {
+            log::warn!("[single-instance] 창을 앞으로 가져오지 못함: {e}");
+        }
+    }
 }
 
 /// 이 창이 없어질 때 위젯 창도 닫아야 하는지. 위젯 자신이 없어질 때는 아니다.

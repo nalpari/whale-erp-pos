@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { OrderEvent } from "./order-feed";
+import { RunEndedError } from "./store-status";
 import {
   createMockOrderBackend,
   isCancelledStatus,
@@ -216,13 +217,14 @@ describe("모의 서버", () => {
     }
   });
 
-  it("끊기면 요청이 실패하고 주문받기를 끄며, 이어지면 직전 상태로 되돌린다 (11장 I)", async () => {
+  it("끊기면 요청이 실패하지만 저장된 주문받기 값은 그대로다 (60)", async () => {
     const backend = createMockOrderBackend({ delayMs: 0 });
     await backend.storeStatusApi.setAcceptingOrders(true);
 
     backend.dev.setConnected(false);
-    expect(backend.dev.isAccepting()).toBe(false);
+    expect(backend.dev.isAccepting()).toBe(true);
     await expect(backend.api.fetchOrders()).rejects.toThrow();
+    await expect(backend.storeStatusApi.heartbeat()).rejects.toThrow();
     expect(() =>
       backend.subscribe(
         () => {},
@@ -232,6 +234,110 @@ describe("모의 서버", () => {
 
     backend.dev.setConnected(true);
     expect(backend.dev.isAccepting()).toBe(true);
+  });
+
+  describe("연결 신호 · 주문받기 규칙 (실제 서버에 맞춤)", () => {
+    async function running() {
+      const backend = createMockOrderBackend({ delayMs: 0 });
+      const wire = backend.storeStatusWire;
+      await wire.setAccepting("run-1", true);
+      return { backend, wire };
+    }
+
+    it("새 실행의 첫 신호는 다른 PC가 없으면 OFF, 있으면 그대로다", async () => {
+      const { backend, wire } = await running();
+      expect((await wire.heartbeat("run-1")).accepting).toBe(true);
+      backend.dev.setOtherPcOn(true);
+      expect((await wire.heartbeat("run-2")).accepting).toBe(true);
+      backend.dev.setOtherPcOn(false);
+      expect((await wire.heartbeat("run-3")).accepting).toBe(false);
+    });
+
+    it("첫 신호보다 먼저 온 종료 알림은 PC를 닫고 OFF로 한다. 두 번째는 바꾸지 않는다", async () => {
+      const backend = createMockOrderBackend({ delayMs: 0 });
+      const wire = backend.storeStatusWire;
+      backend.dev.setOtherPcOn(true);
+      backend.dev.otherPcSetsAccepting(true);
+      backend.dev.setOtherPcOn(false);
+      await wire.close("run-1");
+      await expect(wire.heartbeat("run-1")).rejects.toThrow(RunEndedError);
+      backend.dev.setOtherPcOn(true);
+      expect((await wire.heartbeat("run-2")).accepting).toBe(false);
+    });
+
+    it("이미 닫힌 실행의 종료 알림은 다른 PC가 켠 값을 바꾸지 않는다", async () => {
+      const { backend, wire } = await running();
+      backend.dev.setOtherPcOn(true);
+      await wire.close("run-1");
+      backend.dev.setOtherPcOn(false);
+      await wire.close("run-1");
+      backend.dev.setOtherPcOn(true);
+      expect((await wire.heartbeat("run-2")).accepting).toBe(true);
+    });
+
+    it("끝난 실행의 신호 · 토글은 409다", async () => {
+      const { wire } = await running();
+      await wire.heartbeat("run-2");
+      await expect(wire.heartbeat("run-1")).rejects.toThrow(RunEndedError);
+      await expect(wire.setAccepting("run-1", true)).rejects.toThrow(
+        RunEndedError,
+      );
+    });
+
+    it("종료하면 다른 PC가 없을 때만 OFF이고, 그 실행은 끝난다", async () => {
+      const { backend, wire } = await running();
+      backend.dev.setOtherPcOn(true);
+      await wire.close("run-1");
+      expect(backend.dev.isAccepting()).toBe(true);
+      await expect(wire.heartbeat("run-1")).rejects.toThrow(RunEndedError);
+      backend.dev.setOtherPcOn(false);
+      await wire.heartbeat("run-2");
+      await wire.setAccepting("run-2", true);
+      await wire.close("run-2");
+      expect(backend.dev.isAccepting()).toBe(false);
+    });
+
+    it("자동 OFF 이유는 신호 · 새 실행 · 종료에 남고, 켜거나 끄면 비워진다", async () => {
+      const { backend, wire } = await running();
+      backend.dev.triggerAutoOff();
+      const reason = "UNACCEPTED_STREAK";
+      expect(await wire.heartbeat("run-1")).toMatchObject({
+        accepting: false,
+        autoOffReason: reason,
+      });
+      await wire.close("run-1");
+      expect((await wire.heartbeat("run-2")).autoOffReason).toBe(reason);
+      expect(
+        (await wire.setAccepting("run-2", false)).autoOffReason,
+      ).toBeNull();
+    });
+
+    it("다른 PC가 값을 바꾸면 이유가 비워지고 사건이 온다", async () => {
+      const { backend, wire } = await running();
+      const events: OrderEvent[] = [];
+      backend.subscribe(
+        (event) => events.push(event),
+        () => {},
+      );
+      backend.dev.triggerAutoOff();
+      backend.dev.otherPcSetsAccepting(true);
+      expect(await wire.heartbeat("run-1")).toMatchObject({
+        accepting: true,
+        autoOffReason: null,
+      });
+      expect(events[events.length - 1]).toMatchObject({
+        type: "accepting-changed",
+        accepting: true,
+      });
+    });
+
+    it("화면이 쓰는 storeStatusApi는 409를 새 실행으로 회복한다", async () => {
+      const { backend } = await running();
+      await backend.storeStatusApi.setAcceptingOrders(true);
+      await backend.storeStatusWire.heartbeat("other"); // 앞 실행을 끝낸다
+      const result = await backend.storeStatusApi.heartbeat();
+      expect(result).toMatchObject({ accepting: false, recovered: true });
+    });
   });
 
   it("끊기면 구독자에게 알리고, 끊긴 동안 생긴 주문은 보관했다가 조회로 준다", async () => {

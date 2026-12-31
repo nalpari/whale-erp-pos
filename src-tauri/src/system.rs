@@ -24,19 +24,31 @@ pub fn get_device_name() -> String {
     )
 }
 
-/// 프로그램을 껐다 다시 켠다 (스펙 2.4 다시시작). 새 플러그인 없이 Tauri 기본 기능만 쓴다.
+/// 프로그램을 껐다 다시 켠다 (스펙 2.4 다시시작).
 /// `AppHandle::restart`는 새 프로세스를 못 띄워도 이 프로세스를 끝내 프로그램이 그냥 꺼지므로,
 /// 새 프로세스를 먼저 띄워 보고 성공했을 때만 끝낸다. 실패하면 화면이 다시 시도할 수 있게 오류를 돌려준다.
 /// 오류 문구에는 실행 파일 경로 · 인자를 넣지 않는다.
+///
+/// 새 프로세스를 띄우기 전에 한 PC 한 프로그램 잠금을 푼다. 안 풀면 새 프로세스가 옛 창만 앞으로 부르고 꺼진다.
+/// async로 바꾸지 말 것: Windows의 잠금(뮤텍스)은 만든 스레드(메인)에서만 풀린다.
+// shortcut: 잠금을 푼 뒤 띄우기에 실패하면 이 실행은 잠금 없이 돈다 (플러그인에 다시 잠그는 함수가 없다).
 #[tauri::command]
 pub fn restart_app(app: tauri::AppHandle) -> Result<(), String> {
     use tauri::Manager;
     let binary = tauri::process::current_binary(&app.env())
         .map_err(|_| "실행 파일 위치를 찾지 못했습니다.".to_string())?;
+    tauri_plugin_single_instance::destroy(&app);
     std::process::Command::new(binary)
         .args(std::env::args_os().skip(1))
         .spawn()
-        .map_err(|_| "새 프로그램을 시작하지 못했습니다.".to_string())?;
+        .map_err(|e| {
+            // e 전체에는 경로가 섞일 수 있어 종류만 남긴다.
+            log::error!(
+                "[restart] 새 프로그램 시작 실패({:?}). 이 실행은 한 PC 한 프로그램 잠금 없이 돈다",
+                e.kind()
+            );
+            "새 프로그램을 시작하지 못했습니다.".to_string()
+        })?;
     app.exit(0);
     Ok(())
 }

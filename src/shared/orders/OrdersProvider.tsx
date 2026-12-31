@@ -1,5 +1,6 @@
 // 주문 목록을 본 창 화면에 두고 화면 전체에 내려 준다 (SPEC-order-sync 5장, 사용자 결정 A-1 · B-1).
 // 로그인하면 수신을 시작하고 로그아웃하면 멈춘다. 실제 일은 order-sync.ts가 한다.
+import { subscribeHeartbeat as defaultHeartbeat } from "../platform/heartbeat-ticker";
 import {
   useCallback,
   useEffect,
@@ -37,6 +38,8 @@ interface Props {
   orderFeed: OrderFeed;
   storeStatusApi: StoreStatusApi;
   sound: SoundPlayer;
+  /** 연결 신호 때를 알려 주는 것. 기본은 heartbeat-ticker(Tauri면 Rust, 아니면 화면의 타이머)다. 렌더마다 바뀌면 수신이 다시 시작된다. */
+  subscribeHeartbeat?: (onTick: () => void) => () => void;
   children: ReactNode;
 }
 
@@ -59,6 +62,7 @@ export function OrdersProvider({
   orderFeed,
   storeStatusApi,
   sound,
+  subscribeHeartbeat = defaultHeartbeat,
   children,
 }: Props) {
   const { state: shell, actions } = useAppShell();
@@ -97,8 +101,9 @@ export function OrdersProvider({
       commit,
       setConnection,
       setServerTimeOffset,
-      applyServerAccepting: (accepting, autoOff) =>
-        applyAcceptingRef.current(accepting, autoOff),
+      applyServerAccepting: (accepting, reason, recovered) =>
+        applyAcceptingRef.current(accepting, reason, recovered),
+      subscribeHeartbeat,
       onNewOrder: (order) => notify(newOrderListeners.current, order),
       onAccepted: (order) => notify(acceptedListeners.current, order),
       onFirstLoaded: () => firstLoadedListeners.current.forEach((l) => l()),
@@ -113,7 +118,15 @@ export function OrdersProvider({
       setConnection("connected");
       setServerTimeOffset(0);
     };
-  }, [active, orderApi, orderFeed, storeStatusApi, sound, commit]);
+  }, [
+    active,
+    orderApi,
+    orderFeed,
+    storeStatusApi,
+    sound,
+    subscribeHeartbeat,
+    commit,
+  ]);
 
   const orders = useMemo(
     () =>
