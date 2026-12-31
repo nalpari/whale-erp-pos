@@ -2,7 +2,7 @@
 
 ## 2026-12-31
 
-- T31 실제 API 3차 — 주문받기 · 연결 신호 보고서 추가 (`2026-12-31-real-api-accepting.md`, status: draft)
+- T31 실제 API 3차 — 주문받기 · 연결 신호 보고서 추가 · 사용자 승인 (`2026-12-31-real-api-accepting.md`, status: stable)
 
 ## 2026-12-24
 
