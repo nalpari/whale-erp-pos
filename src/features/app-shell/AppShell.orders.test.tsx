@@ -4,11 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockAuthApi, type Session } from "../../shared/api/auth";
 import { createMockOrderFeed } from "../../shared/api/order-feed";
 import { createMockOrderBackend } from "../../shared/api/orders";
-import type { StoreStatusApi } from "../../shared/api/store-status";
+import {
+  createStoreStatusApi,
+  RunEndedError,
+  type StoreStatusApi,
+} from "../../shared/api/store-status";
 import { createFakeLogApi } from "../../shared/log/log-api";
 import {
   AUTO_OFF_BANNER,
   CONNECTION_LOST_BANNER,
+  HEARTBEAT_HALTED_BANNER,
+  RECOVERY_OFF_BANNER,
 } from "../../shared/orders/order-texts";
 import { OrdersProvider } from "../../shared/orders/OrdersProvider";
 import {
@@ -86,6 +92,38 @@ describe("빨간 띠 (스펙 3.4 · 3.5)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("409 회복으로 꺼지면 닫을 수 없는 띠가 뜬다", async () => {
+    const { backend } = renderApp();
+    await flush();
+    fireEvent.click(screen.getByRole("switch", { name: "주문 받기" }));
+    await flush();
+    vi.spyOn(backend.storeStatusWire, "heartbeat").mockRejectedValueOnce(
+      new RunEndedError(),
+    );
+    await advance(15_000);
+
+    const banner = screen.getByRole("alert");
+    expect(banner).toHaveTextContent(RECOVERY_OFF_BANNER);
+    expect(RECOVERY_OFF_BANNER).toBe(
+      "서버와 다시 연결하면서 주문받기가 꺼졌습니다. 주문을 받으려면 주문받기를 켜 주세요.",
+    );
+    expect(within(banner).queryByRole("button")).toBeNull();
+  });
+
+  it("정지 띠는 자동 OFF 띠보다 위에 쌓는다", async () => {
+    const { backend } = renderApp();
+    await flush();
+    act(() => backend.dev.triggerAutoOff());
+    await flush();
+    vi.spyOn(backend.storeStatusWire, "heartbeat").mockRejectedValue(
+      new RunEndedError(),
+    );
+    await advance(15_000);
+
+    const texts = screen.getAllByRole("alert").map((el) => el.textContent);
+    expect(texts).toEqual([HEARTBEAT_HALTED_BANNER, AUTO_OFF_BANNER]);
+  });
+
   it("서버가 자동으로 끄면 띠가 뜨고 주문받기를 켤 때까지 남는다 (Q54)", async () => {
     const { backend } = renderApp();
     await flush();
@@ -130,6 +168,7 @@ describe("빨간 띠 (스펙 3.4 · 3.5)", () => {
     const { backend } = renderApp();
     await flush();
     act(() => backend.dev.triggerAutoOff());
+    await flush(); // 자동 OFF 이유는 신호의 답으로 알게 된다
     act(() => backend.dev.setConnected(false));
     await flush();
 
@@ -244,36 +283,42 @@ describe("확인창의 처리할 주문 건수 (Q04, 완료 기준 7)", () => {
 });
 
 describe("서버 요청 10초 제한 (스펙 3.6, 완료 기준 6)", () => {
-  it("로그아웃 전 '주문 중단' 요청이 10초 동안 응답이 없으면 그대로 로그아웃한다", async () => {
-    const hanging: StoreStatusApi = {
-      setAcceptingOrders: () => new Promise(() => {}),
-    };
-    renderApp(createMockOrderBackend({ delayMs: 0 }), hanging);
+  /** 켜기 · 끄기와 종료 알림에 답이 없는 서버. 10초 제한은 StoreStatusApi가 씌운다. */
+  const hanging = () =>
+    createStoreStatusApi({
+      heartbeat: async () => ({ accepting: false, autoOffReason: null }),
+      setAccepting: () => new Promise(() => {}),
+      close: () => new Promise(() => {}),
+    });
+
+  it("다시시작 전 종료 알림이 10초 동안 응답이 없으면 그대로 다시 켠다", async () => {
+    const { fakeWindow } = renderApp(
+      createMockOrderBackend({ delayMs: 0 }),
+      hanging(),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => {});
     await flush();
 
     fireEvent.click(screen.getByRole("button", { name: "더보기" }));
     fireEvent.click(
       within(screen.getByRole("menu")).getByRole("menuitem", {
-        name: "로그아웃",
+        name: "다시시작",
       }),
     );
     fireEvent.click(
       within(screen.getByRole("alertdialog")).getByRole("button", {
-        name: "로그아웃",
+        name: "다시시작",
       }),
     );
     await advance(9_999);
-    expect(screen.queryByRole("tab", { name: "주문접수" })).not.toBeNull();
-    await advance(1);
+    expect(fakeWindow.win.restart).not.toHaveBeenCalled();
+    await advance(600);
 
-    expect(screen.queryByRole("tab", { name: "주문접수" })).toBeNull();
+    expect(fakeWindow.win.restart).toHaveBeenCalled();
   });
 
   it("주문받기 켜기 요청이 10초 동안 응답이 없으면 실패 토스트를 보이고 상태는 그대로다", async () => {
-    const hanging: StoreStatusApi = {
-      setAcceptingOrders: () => new Promise(() => {}),
-    };
-    renderApp(createMockOrderBackend({ delayMs: 0 }), hanging);
+    renderApp(createMockOrderBackend({ delayMs: 0 }), hanging());
     await flush();
 
     fireEvent.click(screen.getByRole("switch", { name: "주문 받기" }));

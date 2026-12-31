@@ -133,12 +133,23 @@ describe("주문 수신 로그 (T03 스펙 7장)", () => {
     expect(text).toBe("주문 상태 변경: o-1, 알 수 없음, 알 수 없음");
   });
 
-  it("요청 실패는 종류와 시간 초과 여부만 남긴다", () => {
+  it("요청 실패는 종류와 원인(오류 이름 · 상태 코드 · 전송 실패)만 남긴다", () => {
     expect(logMessages.syncRequestFailed("heartbeat", true)).toBe(
       "연결 신호 요청 시간 초과",
     );
-    expect(logMessages.syncRequestFailed("fetch", false)).toBe(
-      "주문 조회 요청 실패",
+    expect(
+      logMessages.syncRequestFailed("fetch", false, "ServerError", 500),
+    ).toBe("주문 조회 요청 실패: ServerError (상태 500)");
+    expect(
+      logMessages.syncRequestFailed(
+        "heartbeat",
+        false,
+        "TransportError",
+        "network",
+      ),
+    ).toBe("연결 신호 요청 실패: TransportError (연결 실패)");
+    expect(logMessages.syncRequestFailed("connect", false, "Error")).toBe(
+      "실시간 연결 요청 실패: Error",
     );
   });
 

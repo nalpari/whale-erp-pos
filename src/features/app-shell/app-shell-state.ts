@@ -1,5 +1,6 @@
 // 프로그램 틀의 화면 상태. 라이브러리 없이 useReducer로 관리한다 (스펙 11장 D).
 import type { Session } from "../../shared/api/auth";
+import type { AutoOffReason } from "../../shared/api/store-status";
 import type { MainTabId, SettingsTabId } from "./tabs";
 
 export type DialogKind = "stop-orders" | "restart" | "logout" | "exit";
@@ -14,8 +15,14 @@ export interface AppShellState {
   accepting: boolean;
   togglePending: boolean;
   toggleError: boolean;
-  /** 서버가 미접수 연속 2건으로 주문받기를 끈 뒤 빨간 띠를 보이는 중인지. 켤 때까지 남는다 (Q54). */
+  /** [다시시작]이 실패해 토스트를 보이는 중. */
+  restartError: boolean;
+  /** 서버가 OFF이고 자동으로 꺼진 이유가 있어 빨간 띠를 보이는 중인지 (Q54). */
   autoOffBanner: boolean;
+  /** ON이던 PC가 409를 회복하면서 주문받기가 꺼져 빨간 띠를 보이는 중인지. */
+  recoveryOffBanner: boolean;
+  /** 409를 회복하지 못해 연결 신호가 정지했는지. 다시시작 · 다시 로그인하면 풀린다. */
+  halted: boolean;
   dialog: DialogKind | null;
   /** 로그아웃 · 다시시작 · 프로그램 종료 팝업에서 확인을 누른 뒤 처리 중인지. */
   dialogPending: boolean;
@@ -32,16 +39,31 @@ export type AppShellAction =
   | { type: "session-expired" }
   /** 프로그램 종료 처리 중의 로그아웃. 종료가 끝날 때까지 팝업(처리 중)을 그대로 둔다. */
   | { type: "logout-for-shutdown" }
-  /** 보낸 "주문 중단" 요청에 맞춰 화면 토글도 OFF로 내린다. 다시시작이 실패해도 서버(OFF)와 표시가 맞게. 요청이 실패했으면 서버와 다를 수 있고, 그때는 점원이 다시 켜서 맞춘다. */
+  /** 종료 알림을 보낸 뒤 화면 토글을 OFF로 내린다. 다시시작이 실패하면 다음 신호가 실제 값으로 맞춘다. */
   | { type: "orders-stopped" }
   | { type: "select-tab"; tab: MainTabId }
   | { type: "select-settings-tab"; tab: SettingsTabId }
   | { type: "toggle-request" }
-  | { type: "toggle-success"; accepting: boolean }
+  | {
+      type: "toggle-success";
+      accepting: boolean;
+      reason: AutoOffReason | null;
+    }
+  | { type: "heartbeat-halted" }
+  /** 다시시작이 실패해 새 실행을 시작했다. */
+  | { type: "heartbeat-resumed" }
   | { type: "toggle-failure" }
-  /** 서버(다른 PC · 자동 OFF · 재연결 복구)가 바꾼 주문받기를 확인창 없이 반영한다 (T03 스펙 3.5). */
-  | { type: "server-accepting"; accepting: boolean; autoOff: boolean }
+  /** 연결 신호의 답(다른 PC · 자동 OFF)을 확인창 없이 반영한다 (T03 스펙 3.5). */
+  | {
+      type: "server-accepting";
+      accepting: boolean;
+      reason: AutoOffReason | null;
+      /** 409로 새 실행 ID를 만든 뒤 처음 성공한 신호의 답인지. */
+      recovered: boolean;
+    }
   | { type: "dismiss-toggle-error" }
+  | { type: "restart-failed" }
+  | { type: "dismiss-restart-error" }
   | { type: "open-dialog"; dialog: DialogKind }
   | { type: "close-dialog" }
   | { type: "dialog-confirmed" }
@@ -49,14 +71,17 @@ export type AppShellAction =
   | { type: "open-log-viewer" }
   | { type: "close-log-viewer" };
 
-// 로그인할 때마다 이 값으로 되돌린다. 주문받기는 매번 OFF로 시작한다 (스펙 2.2-1, Q03).
+// 로그인할 때마다 이 값으로 되돌린다. 주문받기는 첫 연결 신호의 답 전까지 OFF로 보인다 (스펙 2.2-1, Q03).
 const SIGNED_IN_DEFAULTS = {
   activeTab: "order-board",
   settingsTab: "widget",
   accepting: false,
   togglePending: false,
   toggleError: false,
+  restartError: false,
   autoOffBanner: false,
+  halted: false,
+  recoveryOffBanner: false,
 } as const satisfies Partial<AppShellState>;
 
 export function createInitialState(session: Session | null): AppShellState {
@@ -128,30 +153,58 @@ export function appShellReducer(
     case "toggle-request":
       return { ...state, togglePending: true, toggleError: false };
     // 방어 코드: 요청 중이 아닐 때(로그인 · 로그아웃으로 상태가 초기화된 뒤) 늦게 온 결과는 버린다.
-    // 로그아웃은 토글 요청이 끝난 뒤에 하지만 접속 만료는 기다리지 않아 늦은 결과가 올 수 있다.
-    // 만료 뒤 바로 다시 로그인하면 앞 요청이 끝날 때까지(최대 10초) 토글이 무시될 수 있다 (WHALEERPPO-64에서 고친다).
     case "toggle-success":
       if (!state.togglePending) return state;
-      // 주문받기를 켜면 자동 OFF 띠가 사라진다 (Q54).
       return {
         ...state,
         togglePending: false,
         accepting: action.accepting,
-        autoOffBanner: action.accepting ? false : state.autoOffBanner,
+        autoOffBanner: !action.accepting && action.reason !== null,
+        recoveryOffBanner:
+          !action.accepting &&
+          action.reason === null &&
+          state.recoveryOffBanner,
       };
-    case "server-accepting":
+    case "server-accepting": {
       // 로그인 전에 온 사건은 반영할 곳이 없다.
       if (!state.session) return state;
-      return {
-        ...state,
-        accepting: action.accepting,
-        autoOffBanner: action.accepting
-          ? false
-          : action.autoOff || state.autoOffBanner,
-      };
+      const autoOffBanner = !action.accepting && action.reason !== null;
+      // 자동 OFF 띠가 있으면 그것만 보인다. 켜지기 전까지 남는다.
+      const recoveryOffBanner =
+        !action.accepting &&
+        !autoOffBanner &&
+        (state.recoveryOffBanner || (action.recovered && state.accepting));
+      // 15초마다 같은 답이 온다. 같으면 그대로 돌려줘 앱 전체를 다시 그리지 않는다.
+      return state.accepting === action.accepting &&
+        state.autoOffBanner === autoOffBanner &&
+        state.recoveryOffBanner === recoveryOffBanner
+        ? state
+        : {
+            ...state,
+            accepting: action.accepting,
+            autoOffBanner,
+            recoveryOffBanner,
+          };
+    }
+    case "heartbeat-halted":
+      // 주문을 받을 수 없는 PC라 OFF로 둔다. 헤더와 위젯이 이 값을 그대로 보인다.
+      return state.session
+        ? {
+            ...state,
+            halted: true,
+            accepting: false,
+            recoveryOffBanner: false,
+          }
+        : state;
+    case "heartbeat-resumed":
+      return { ...state, halted: false };
     case "toggle-failure":
       if (!state.togglePending) return state;
       return { ...state, togglePending: false, toggleError: true };
+    case "restart-failed":
+      return { ...state, restartError: true };
+    case "dismiss-restart-error":
+      return { ...state, restartError: false };
     case "dismiss-toggle-error":
       return { ...state, toggleError: false };
     case "open-dialog":

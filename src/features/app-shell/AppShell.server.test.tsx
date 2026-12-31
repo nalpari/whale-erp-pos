@@ -6,6 +6,7 @@ import { SessionExpiredError } from "../../shared/api/auth";
 import { createHttpAuthApi } from "../../shared/api/auth-http";
 import type { ApiRequest, ApiResponse } from "../../shared/api/http";
 import { createMockStoreStatusApi } from "../../shared/api/store-status";
+import { withTimeout } from "../../shared/api/with-timeout";
 import { createFakeLogApi } from "../../shared/log/log-api";
 import {
   createFakePrinterApi,
@@ -155,9 +156,10 @@ describe("서버에 붙인 프로그램 틀", () => {
     async (menu, action) => {
       const t = setup();
       await login();
-      vi.spyOn(t.storeStatusApi, "setAcceptingOrders").mockReturnValue(
-        new Promise(() => {}),
+      vi.spyOn(t.storeStatusApi, "close").mockImplementation(() =>
+        withTimeout(new Promise<void>(() => {})),
       );
+      vi.spyOn(console, "error").mockImplementation(() => {});
       t.server.refresh.mockResolvedValue(
         respond(401, { code: "SESSION_EXPIRED" }),
       );

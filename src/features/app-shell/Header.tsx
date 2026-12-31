@@ -31,6 +31,7 @@ export function Header() {
         <OrderAcceptToggle
           accepting={state.accepting}
           pending={state.togglePending}
+          disabled={state.halted}
           onRequestChange={actions.requestAccepting}
         />
       )}

@@ -10,7 +10,12 @@ import {
   type CancelInfo,
   type RemakeRecord,
 } from "./order-history";
-import type { StoreStatusApi } from "./store-status";
+import {
+  createStoreStatusApi,
+  RunEndedError,
+  type AutoOffReason,
+  type StoreStatusWire,
+} from "./store-status";
 
 /** 픽업완료 뒤 [주문취소] · [재제조]를 받는 시간 (T26, 2026-12-10 사용자 결정). */
 export const PICKUP_WINDOW_MS = 30 * 60_000;
@@ -131,11 +136,6 @@ export interface RemakeRequest {
 export type RemakeResult =
   { kind: "ok"; order: Order } | { kind: "rejected"; order: Order };
 
-export interface HeartbeatResponse {
-  /** 서버의 현재 시각(ms). 필드 이름 · 형태는 가정이다. */
-  serverTime?: number;
-}
-
 export interface OrderApi {
   /** 처리할 주문 전체(접수대기 · 제조중 · 제조완료)와 오늘 픽업완료 (스펙 3.1-2). */
   fetchOrders(): Promise<Order[]>;
@@ -143,10 +143,6 @@ export interface OrderApi {
   ackOrders(orderIds: string[]): Promise<void>;
   changeStatus(request: StatusChangeRequest): Promise<StatusChangeResult>;
   requestRemake(request: RemakeRequest): Promise<RemakeResult>;
-  /** 연결 신호 (15초마다, 스펙 3.4). 응답의 서버 시각은 30분 기한 판단에 쓴다 (T26, 가정). */
-  sendHeartbeat(): Promise<HeartbeatResponse | void>;
-  /** 서버가 가진 점포의 주문받기 상태. */
-  getAcceptingOrders(): Promise<boolean>;
 }
 
 export interface MockOrderBackendOptions {
@@ -159,7 +155,8 @@ export interface MockOrderBackendOptions {
 /**
  * 가정: 서버 한 대의 동작을 한 곳에 모은 모의 구현. 모의 API · 실시간 연결 · 개발용 버튼이 같은 상태를 본다.
  * 주문 데이터는 시험용 값이다 (실제 고객 · 점포 정보 아님).
- * - 끊기면(`setConnected(false)`) 요청이 실패하고, 서버가 주문받기를 끄며, 이어지면 직전 상태로 되돌린다 (11장 I).
+ * - 끊기면(`setConnected(false)`) 요청과 실시간 연결만 끊긴다. 저장된 주문받기 값은 바뀌지 않는다 (60).
+ * - 연결 신호 · 켜기/끄기 · 종료는 실제 서버의 규칙을 흉내 낸다 (whale-erp-api okf/api/pos-acceptance.md).
  * - 끊긴 동안 생긴 주문은 서버가 보관한다 (Q53).
  */
 export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
@@ -177,7 +174,12 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
   }>();
   let connected = true;
   let accepting = false;
-  let acceptingBeforeDisconnect = false;
+  let autoOffReason: AutoOffReason | null = null;
+  // 매장 PC 행: 지금 실행, 끝난 실행, 종료를 알렸는지. 이 PC 하나만 흉내 내고 다른 PC는 켜짐 여부만 둔다.
+  let lastRun: string | null = null;
+  const endedRuns = new Set<string>();
+  let closed = false;
+  let otherPcOn = false;
   let orderSeq = 0;
   // 그날 마지막으로 매긴 픽업번호. null이면 다음 번호는 오늘 번호대의 시작 번호다(0시가 지났거나 전체 삭제 뒤).
   // 전체 삭제 때 orderId는 계속 올려, 화면 쪽에 orderId로 남은 상태(시간 초과 접수 키 등)가 같은 orderId의 새 주문에 붙지 않게 한다.
@@ -321,14 +323,6 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
     async ackOrders() {
       await guard();
     },
-    async sendHeartbeat() {
-      await guard();
-      return { serverTime: Date.now() };
-    },
-    async getAcceptingOrders() {
-      await guard();
-      return accepting;
-    },
     async changeStatus(request) {
       await guard();
       const cached = results.get(request.idempotencyKey);
@@ -403,10 +397,37 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
     },
   };
 
-  const storeStatusApi: StoreStatusApi = {
-    async setAcceptingOrders(next) {
+  async function signal(runUid: string, set?: boolean) {
+    await guard();
+    if ((runUid === lastRun && closed) || endedRuns.has(runUid))
+      throw new RunEndedError();
+    if (runUid !== lastRun) {
+      if (lastRun) endedRuns.add(lastRun);
+      if (!otherPcOn) accepting = false;
+    }
+    lastRun = runUid;
+    closed = false;
+    if (set !== undefined) {
+      accepting = set;
+      autoOffReason = null;
+    }
+    return { accepting, autoOffReason, serverTime: Date.now() };
+  }
+
+  const storeStatusWire: StoreStatusWire = {
+    heartbeat: (runUid) => signal(runUid),
+    setAccepting: (runUid, next) => signal(runUid, next),
+    async close(runUid) {
       await guard();
-      accepting = next;
+      if (runUid !== lastRun) {
+        if (endedRuns.has(runUid)) return;
+        endedRuns.add(runUid);
+        // 첫 신호보다 먼저 온 알림은 PC도 닫는다.
+        if (lastRun !== null) return;
+      }
+      if (closed) return;
+      closed = true;
+      if (!otherPcOn) accepting = false;
     },
   };
 
@@ -414,13 +435,9 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
     if (next === connected) return;
     connected = next;
     if (!next) {
-      acceptingBeforeDisconnect = accepting;
-      accepting = false; // 서버가 1분 뒤 「준비중」으로 바꾸는 것을 바로 흉내 낸다 (Q53)
       const closing = [...subscribers];
       subscribers.clear();
       closing.forEach((s) => s.onClose());
-    } else {
-      accepting = acceptingBeforeDisconnect; // 앱은 받은 상태를 반영만 한다 (11장 I)
     }
   }
 
@@ -439,7 +456,9 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
 
   return {
     api,
-    storeStatusApi,
+    storeStatusApi: createStoreStatusApi(storeStatusWire),
+    /** 실행 ID를 직접 넣어 서버 규칙을 확인하는 테스트용. */
+    storeStatusWire,
     /** 점포 주문설정. 새 주문의 autoCancelAt이 이 값을 따른다. */
     orderSettingsApi,
     /** 주문내역 조회. 오늘 주문은 이 모의 서버의 주문과 같다. */
@@ -493,11 +512,26 @@ export function createMockOrderBackend(options: MockOrderBackendOptions = {}) {
       /** 미접수 자동 취소 연속 2건으로 서버가 주문받기를 끈다 (Q54). */
       triggerAutoOff() {
         accepting = false;
+        autoOffReason = "UNACCEPTED_STREAK";
         emit({
           eventId: nextEventId(),
           type: "accepting-changed",
           accepting: false,
           reason: "auto-cancel-streak",
+        });
+      },
+      /** 테스트용: 켜져 있는 다른 PC가 있는지. */
+      setOtherPcOn(on: boolean) {
+        otherPcOn = on;
+      },
+      /** 테스트용: 다른 PC에서 점원이 켜거나 껐다. */
+      otherPcSetsAccepting(next: boolean) {
+        accepting = next;
+        autoOffReason = null;
+        emit({
+          eventId: nextEventId(),
+          type: "accepting-changed",
+          accepting: next,
         });
       },
       /** 같은 주문 · 같은 사건을 다시 보낸다 (중복 확인용). */

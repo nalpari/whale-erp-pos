@@ -97,7 +97,7 @@ const REMAKE_FAULT: Record<RemakeFault, string> = {
 };
 /** 서버 요청 종류. 실패 로그에서 어느 요청이었는지만 남긴다. */
 export type SyncRequestKind =
-  "connect" | "fetch" | "heartbeat" | "ack" | "accepting" | "confirm";
+  "connect" | "fetch" | "heartbeat" | "ack" | "confirm";
 
 const ORDER_ACTION: Record<OrderLogAction, string> = {
   accept: "접수",
@@ -120,7 +120,6 @@ const SYNC_REQUEST: Record<SyncRequestKind, string> = {
   heartbeat: "연결 신호",
   ack: "수신 확인",
   confirm: "접수 결과 확인",
-  accepting: "주문받기 상태",
 };
 
 const SOLDOUT_ACTION = {
@@ -158,6 +157,12 @@ export const logMessages = {
   // 프린터 이름은 개인정보가 아니라 남긴다 (스펙 2.3).
   testPrint: (printerName: string, ok: boolean) =>
     `시험 인쇄: ${printerName}, ${ok ? "성공" : "실패"}`,
+  // 실행 ID 값은 남기지 않는다.
+  runRenewed: () => "실행 ID 새로 만듦",
+  heartbeatHalted: (why: "resent" | "limit") =>
+    why === "resent"
+      ? "연결 신호 정지: 새 실행 ID도 끝남"
+      : "연결 신호 정지: 5분 안 세 번째 409",
   ordersStarted: () => "주문 수신 시작",
   ordersStopped: () => "주문 수신 멈춤",
   connectionLost: () => "서버 연결 끊김",
@@ -183,8 +188,13 @@ export const logMessages = {
   /** 연결 신호의 서버 시각을 못 쓴다 (T26). 시각 값이 아니라 PC와의 차이만 남긴다. */
   serverTimeIgnored: (diffMs: number | null) =>
     `서버 시각 무시(PC 시계 사용): ${diffMs === null ? "값 없음" : `차이 ${Math.round(diffMs / 1000)}초`}`,
-  syncRequestFailed: (kind: SyncRequestKind, timedOut: boolean) =>
-    `${pick(SYNC_REQUEST, kind)} 요청 ${timedOut ? "시간 초과" : "실패"}`,
+  syncRequestFailed: (
+    kind: SyncRequestKind,
+    timedOut: boolean,
+    errorName?: string,
+    cause?: TransportFailure | number,
+  ) =>
+    `${pick(SYNC_REQUEST, kind)} 요청 ${timedOut ? "시간 초과" : `실패: ${errorName}${cause === undefined ? "" : ` (${failureText(cause)})`}`}`,
   listenerFailed: (orderId: string) => `주문 신호 처리 중 오류: ${orderId}`,
   /** 재제조 화면에서 생긴 뜻밖의 예외 (T21). 오류 본문은 남기지 않는다. */
   remakeUnexpected: (orderId: string, step: "request" | "print") =>

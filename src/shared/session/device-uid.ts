@@ -9,7 +9,7 @@ const UUID =
 let cached: string | null = null;
 
 // crypto.randomUUID()는 보안 출처에서만 된다(Linux 웹뷰의 tauri:// 가 그런지 보장이 없다). getRandomValues는 어디서나 된다.
-function randomUuid(): string {
+export function randomUuid(): string {
   const b = crypto.getRandomValues(new Uint8Array(16));
   b[6] = (b[6] & 0x0f) | 0x40;
   b[8] = (b[8] & 0x3f) | 0x80;

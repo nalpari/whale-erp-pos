@@ -9,6 +9,7 @@ import { useAppShell } from "./AppShellContext";
 import {
   DIALOG_TEXTS,
   pendingOrdersWarning,
+  RESTART_ERROR_MESSAGE,
   TOGGLE_ERROR_MESSAGE,
 } from "./dialog-texts";
 import { Header } from "./Header";
@@ -63,11 +64,20 @@ export function AppShell() {
           </div>
         </main>
       </div>
-      {state.toggleError && (
+      {/* 두 토스트는 같은 자리라 하나씩 보인다. */}
+      {state.restartError ? (
         <Toast
-          message={TOGGLE_ERROR_MESSAGE}
-          onClose={actions.dismissToggleError}
+          key="restart"
+          message={RESTART_ERROR_MESSAGE}
+          onClose={actions.dismissRestartError}
         />
+      ) : (
+        state.toggleError && (
+          <Toast
+            message={TOGGLE_ERROR_MESSAGE}
+            onClose={actions.dismissToggleError}
+          />
+        )
       )}
       {dialogKind && dialog && (
         <ConfirmDialog

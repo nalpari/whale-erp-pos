@@ -14,7 +14,10 @@ import type { ApiClient } from "../../shared/api/api-client";
 import type { AuthApi, Session } from "../../shared/api/auth";
 import type { SoundPlayer } from "../../shared/sound/sound-player";
 import type { LogApi } from "../../shared/log/log-api";
-import type { StoreStatusApi } from "../../shared/api/store-status";
+import type {
+  AutoOffReason,
+  StoreStatusApi,
+} from "../../shared/api/store-status";
 import { withTimeout } from "../../shared/api/with-timeout";
 import type {
   PrinterApi,
@@ -44,6 +47,7 @@ interface AppShellActions {
   /** 토글을 눌렀을 때. ON으로는 바로 요청하고, OFF로는 확인 팝업을 연다 (스펙 2.2). */
   requestAccepting(next: boolean): void;
   dismissToggleError(): void;
+  dismissRestartError(): void;
   openDialog(dialog: DialogKind): void;
   closeDialog(): void;
   /** 열린 확인 팝업에서 확인 버튼을 눌렀을 때. */
@@ -53,8 +57,12 @@ interface AppShellActions {
   maximizeWindow(): void;
   openLogViewer(): void;
   closeLogViewer(): void;
-  /** 서버가 바꾼 주문받기를 확인창 없이 반영한다. autoOff면 빨간 띠도 띄운다 (T03 스펙 3.5). */
-  applyServerAccepting(accepting: boolean, autoOff?: boolean): void;
+  /** 연결 신호의 답을 확인창 없이 반영한다. 자동으로 꺼진 이유가 있으면 빨간 띠도 띄운다 (T03 스펙 3.5). */
+  applyServerAccepting(
+    accepting: boolean,
+    reason: AutoOffReason | null,
+    recovered: boolean,
+  ): void;
 }
 
 interface AppShellContextValue {
@@ -158,13 +166,16 @@ export function AppShellProvider({
     });
     restorePromiseRef.current.then((session) => {
       if (disposed) return;
-      if (session) handOverTokens(session);
+      if (session) {
+        handOverTokens(session);
+        storeStatusApi.begin();
+      }
       dispatch({ type: "restore-finished", session });
     });
     return () => {
       disposed = true;
     };
-  }, [handOverTokens]);
+  }, [handOverTokens, storeStatusApi]);
 
   // 창 상태: 최대화 여부를 따라가고, 마지막 크기 · 위치를 되살리며 저장한다 (스펙 2.5).
   const [maximized, setMaximized] = useState(false);
@@ -205,6 +216,16 @@ export function AppShellProvider({
     stateRef.current = state;
   });
 
+  // 진행 중인 토글의 표식. 렌더를 기다리지 않고 두 번 보내기를 막고, 접속이 바뀌면 비워
+  // 옛 접속의 늦은 결과가 새 화면을 바꾸지 않게 한다.
+  const toggleRef = useRef<symbol | null>(null);
+  // 서버가 마지막으로 알려 준 자동 OFF 이유. undefined는 이 접속에서 아직 답이 없었다는 뜻이다.
+  const autoOffReasonRef = useRef<AutoOffReason | null | undefined>(undefined);
+  const forgetConnection = useCallback(() => {
+    toggleRef.current = null;
+    autoOffReasonRef.current = undefined;
+  }, []);
+
   // 쓰던 중 접속이 끝났다. 토큰이 이미 죽었으므로 "주문 중단"은 보내지 않는다 (계획 7장).
   useEffect(
     () =>
@@ -212,58 +233,76 @@ export function AppShellProvider({
         const current = stateRef.current;
         // 로그아웃하던 중이면 그대로 로그아웃으로 끝낸다.
         if (current.dialog === "logout" && current.dialogPending) return;
+        storeStatusApi.end();
+        forgetConnection();
         dispatch({ type: "session-expired" });
         sound?.playWarning();
         tokenStore.clear().catch(logTokenError("삭제"));
       }),
-    [apiClient, sound, tokenStore],
+    [apiClient, sound, tokenStore, storeStatusApi, forgetConnection],
   );
 
-  // 진행 중인 토글 요청. 렌더를 기다리지 않고 바로 두 번 보내기를 막고,
-  // 로그아웃 · 종료가 이 요청이 끝난 뒤에 "주문 중단"을 보내게 하려고 둔다.
-  const toggleInFlightRef = useRef<Promise<void> | null>(null);
+  // 연결 신호가 정지하면 한 번 알리고 경고음을 낸다 (점원이 모르면 주문을 놓친다).
+  useEffect(
+    () =>
+      storeStatusApi.onHalted(() => {
+        dispatch({ type: "heartbeat-halted" });
+        sound?.playWarning();
+      }),
+    [storeStatusApi, sound],
+  );
+
+  // 409 회복으로 꺼진 띠가 뜨는 때 경고음을 한 번 낸다. 띠 조건은 reducer 한 곳에 있다.
+  useEffect(() => {
+    if (state.recoveryOffBanner) sound?.playWarning();
+  }, [state.recoveryOffBanner, sound]);
 
   const sendAccepting = useCallback(
     (accepting: boolean) => {
-      if (toggleInFlightRef.current) return;
+      if (toggleRef.current) return;
+      const token = Symbol();
+      toggleRef.current = token;
       dispatch({ type: "toggle-request" });
-      const request = (async () => {
+      void (async () => {
         try {
-          await withTimeout(storeStatusApi.setAcceptingOrders(accepting));
+          const saved = await storeStatusApi.setAcceptingOrders(accepting);
           logInfo(logMessages.orderAcceptRequested(accepting, true));
-          dispatch({ type: "toggle-success", accepting });
+          if (toggleRef.current !== token) return;
+          autoOffReasonRef.current = saved.autoOffReason;
+          dispatch({
+            type: "toggle-success",
+            accepting: saved.accepting,
+            reason: saved.autoOffReason,
+          });
         } catch (error) {
           console.error(
             "[store-status] 주문 받기 상태 변경 실패",
             { accepting },
-            error,
+            errorSummary(error),
           );
           logInfo(logMessages.orderAcceptRequested(accepting, false));
-          dispatch({ type: "toggle-failure" });
+          if (toggleRef.current === token) {
+            dispatch({ type: "toggle-failure" });
+          }
         } finally {
-          toggleInFlightRef.current = null;
+          if (toggleRef.current === token) toggleRef.current = null;
         }
       })();
-      toggleInFlightRef.current = request;
     },
     [storeStatusApi],
   );
 
-  // 로그아웃 · 다시시작 · 프로그램 종료 전에 주문 중단을 보낸다. 실패해도 진행한다 (스펙 2.4, 프로그램을 못 끄는 상황 방지).
-  const stopOrdersBestEffort = useCallback(
-    async (reason: Exclude<DialogKind, "stop-orders">) => {
-      // "주문 받음" 요청이 아직 가는 중이면 그 뒤에 보낸다. 먼저 보내면 늦게 도착한
-      // "주문 받음"이 서버에 남아, 로그아웃했는데도 고객 주문이 들어올 수 있다.
-      // 진행 중인 요청이 없으면 기다리지 않고 바로 보낸다 (`await null`도 한 박자 늦춘다).
-      const inFlight = toggleInFlightRef.current;
-      if (inFlight) await inFlight;
+  // 다시시작 · 프로그램 종료 전에 종료 알림을 보낸다. 실패해도 진행한다 (스펙 2.4, 프로그램을 못 끄는 상황 방지).
+  // 다른 PC가 켜져 있으면 서버가 점포의 주문받기를 그대로 둔다.
+  const closeBestEffort = useCallback(
+    async (reason: "restart" | "exit") => {
       try {
-        await withTimeout(storeStatusApi.setAcceptingOrders(false));
+        await storeStatusApi.close();
       } catch (error) {
         console.error(
-          "[store-status] 로그아웃 · 다시시작 · 종료 전 주문 중단 실패, 그대로 진행",
+          "[store-status] 다시시작 · 종료 알림 실패, 그대로 진행",
           { reason },
-          error,
+          errorSummary(error),
         );
       }
     },
@@ -282,9 +321,9 @@ export function AppShellProvider({
         return;
       case "logout":
         dispatch({ type: "dialog-confirmed" });
-        // stopOrdersBestEffort는 거절하지 않지만, 어떤 예외가 나도 팝업이 처리 중으로 굳지 않게 finally로 로그아웃한다.
-        void stopOrdersBestEffort("logout")
-          .then(() => withTimeout(authApi.logout()))
+        // 주문받기는 서버의 로그아웃 규칙에 맡긴다. 신호를 멈춘 뒤 접속만 끝낸다.
+        storeStatusApi.end();
+        void withTimeout(authApi.logout())
           .catch((error: unknown) => {
             console.error(
               "[auth] 로그아웃 요청 실패, 그대로 진행",
@@ -294,6 +333,7 @@ export function AppShellProvider({
           .finally(() => {
             apiClient?.stop();
             logInfo(logMessages.loggedOut());
+            forgetConnection();
             dispatch({ type: "logout" });
             // 로그아웃하면 자동 로그인을 끈다 (스펙 3.4-3). 다시시작 · 프로그램 종료는 지우지 않는다(다음 실행 때 자동 로그인).
             tokenStore.clear().catch(logTokenError("삭제"));
@@ -304,7 +344,7 @@ export function AppShellProvider({
         const loggedIn = current.session !== null;
         void (async () => {
           if (loggedIn) {
-            await stopOrdersBestEffort("restart");
+            await closeBestEffort("restart");
             dispatch({ type: "orders-stopped" });
           }
           // 다시 켜지면 이 프로세스는 끝나므로 "다시시작" 줄이 전달될 때까지 잠깐 기다린다. 토큰은 지우지 않는다.
@@ -316,9 +356,15 @@ export function AppShellProvider({
             await windowApi.restart();
           } catch (error) {
             // 명령 자체가 실패한 경우만 여기 온다. 팝업이 처리 중으로 굳지 않게 닫아서 다시 시도할 수 있게 한다.
-            // (명령이 닿은 뒤 새로 켜기에 실패하면 프로그램이 그냥 꺼진다 — Rust restart_app 참고.)
+            // (Rust restart_app은 새로 켜기에 실패해도 오류를 돌려주고 계속 돈다.)
             logWindowError("다시시작")(error);
+            // 접속이 남아 있으면 새 실행으로 신호를 다시 보낸다.
+            if (stateRef.current.session) {
+              storeStatusApi.begin();
+              dispatch({ type: "heartbeat-resumed" });
+            }
             dispatch({ type: "dialog-finished" });
+            dispatch({ type: "restart-failed" });
           }
         })();
         return;
@@ -328,7 +374,7 @@ export function AppShellProvider({
         const loggedIn = current.session !== null;
         void (async () => {
           if (loggedIn) {
-            await stopOrdersBestEffort("exit");
+            await closeBestEffort("exit");
             apiClient?.stop();
             dispatch({ type: "logout-for-shutdown" });
           }
@@ -350,7 +396,9 @@ export function AppShellProvider({
     }
   }, [
     sendAccepting,
-    stopOrdersBestEffort,
+    closeBestEffort,
+    storeStatusApi,
+    forgetConnection,
     windowApi,
     tokenStore,
     authApi,
@@ -361,7 +409,7 @@ export function AppShellProvider({
     (next: boolean) => {
       // 팝업이 열려 있으면(특히 로그아웃 · 종료 처리 중) 토글 요청을 무시한다.
       // 화면은 inert로 막혀 있지만, 처리 중에 "주문 받음"이 나가면 안 되므로 여기서도 막는다.
-      if (toggleInFlightRef.current || stateRef.current.dialog) return;
+      if (toggleRef.current || stateRef.current.dialog) return;
       if (next) {
         sendAccepting(true);
       } else {
@@ -383,7 +431,7 @@ export function AppShellProvider({
         else unlisten = fn;
       })
       .catch((error: unknown) => {
-        // 등록이 실패하면 Alt+F4가 확인 · 주문 중단 없이 창을 닫는다. 영향을 로그에 남긴다.
+        // 등록이 실패하면 Alt+F4가 확인 · 종료 알림 없이 창을 닫는다. 영향을 로그에 남긴다.
         console.error(
           "[window] 닫기 가로채기 등록 실패: Alt+F4 보호가 꺼짐",
           error,
@@ -400,6 +448,8 @@ export function AppShellProvider({
       login: (session, remember) => {
         logInfo(logMessages.loginSucceeded(session.accountType));
         handOverTokens(session);
+        storeStatusApi.begin();
+        forgetConnection();
         dispatch({ type: "login", session });
         // 점포번호 계정만 자동 로그인을 쓴다. 매장 프로그램 비밀번호는 저장하지 않고 재발급 토큰만 저장한다 (스펙 4장).
         if (
@@ -421,6 +471,7 @@ export function AppShellProvider({
         dispatch({ type: "select-settings-tab", tab }),
       requestAccepting,
       dismissToggleError: () => dispatch({ type: "dismiss-toggle-error" }),
+      dismissRestartError: () => dispatch({ type: "dismiss-restart-error" }),
       openDialog: (dialog) => dispatch({ type: "open-dialog", dialog }),
       closeDialog: () => dispatch({ type: "close-dialog" }),
       confirmDialog,
@@ -432,10 +483,25 @@ export function AppShellProvider({
         void windowApi.maximize().catch(logWindowError("늘리기")),
       openLogViewer: () => dispatch({ type: "open-log-viewer" }),
       closeLogViewer: () => dispatch({ type: "close-log-viewer" }),
-      applyServerAccepting: (accepting, autoOff = false) =>
-        dispatch({ type: "server-accepting", accepting, autoOff }),
+      applyServerAccepting: (accepting, reason, recovered) => {
+        // 이유가 없다가 생긴 때 한 번만 소리를 낸다 (Q54). 로그인 뒤 첫 답에 이미 있으면 띠만 보인다 (C-1).
+        if (autoOffReasonRef.current === null && reason !== null) {
+          sound?.playNewOrder();
+        }
+        autoOffReasonRef.current = reason;
+        dispatch({ type: "server-accepting", accepting, reason, recovered });
+      },
     }),
-    [requestAccepting, confirmDialog, windowApi, tokenStore, handOverTokens],
+    [
+      requestAccepting,
+      confirmDialog,
+      windowApi,
+      tokenStore,
+      handOverTokens,
+      storeStatusApi,
+      forgetConnection,
+      sound,
+    ],
   );
 
   const value = useMemo(

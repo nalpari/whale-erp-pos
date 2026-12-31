@@ -1,6 +1,9 @@
 // 테스트용 가짜 구현. "어떤 함수가 불렸는지"만 확인하기 위해 쓴다 (스펙 7장).
 import { vi } from "vitest";
-import type { StoreStatusApi } from "../shared/api/store-status";
+import {
+  createStoreStatusApi,
+  type StoreStatusWire,
+} from "../shared/api/store-status";
 import type { AppWindow } from "../shared/platform/window";
 
 export function createFakeWindow() {
@@ -50,19 +53,38 @@ interface PendingCall {
   reject: (error: Error) => void;
 }
 
-/** 요청마다 테스트가 직접 성공 · 실패를 정하는 가짜 API. */
+/**
+ * 켜기 · 끄기마다 테스트가 직접 성공 · 실패를 정하는 가짜 서버 위에 진짜 StoreStatusApi를 얹는다.
+ * 신호 · 종료 알림은 바로 성공한다. 바꾸려면 `wire`를 쓴다.
+ */
 export function createControlledStoreStatusApi() {
   const calls: PendingCall[] = [];
-  const api: StoreStatusApi = {
-    setAcceptingOrders: vi.fn(
-      (accepting: boolean) =>
-        new Promise<void>((resolve, reject) => {
-          calls.push({ accepting, resolve, reject });
+  const wire = {
+    heartbeat: vi.fn<StoreStatusWire["heartbeat"]>(async () => ({
+      accepting: false,
+      autoOffReason: null,
+      serverTime: Date.now(),
+    })),
+    setAccepting: vi.fn<StoreStatusWire["setAccepting"]>(
+      (_runUid, accepting) =>
+        new Promise((resolve, reject) => {
+          calls.push({
+            accepting,
+            resolve: () => resolve({ accepting, autoOffReason: null }),
+            reject,
+          });
         }),
     ),
+    close: vi.fn<StoreStatusWire["close"]>(async () => {}),
   };
+  const api = createStoreStatusApi(wire);
+  vi.spyOn(api, "begin");
+  vi.spyOn(api, "end");
+  vi.spyOn(api, "setAcceptingOrders");
+  vi.spyOn(api, "close");
   return {
     api,
+    wire,
     calls,
     last(): PendingCall {
       const call = calls[calls.length - 1];
